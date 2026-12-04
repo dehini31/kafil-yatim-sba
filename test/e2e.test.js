@@ -116,13 +116,13 @@ test("create and publish: URL, page, QR scan, initial PDF", async () => {
   assert.equal((await api.call("GET", "/api/members?status=active")).json.members.length, 1);
 });
 
-test("PDF 100 x 135 mm: real size, Arabic, QR decodable from the PDF", async () => {
+test("PDF 100 x 145 mm: real size, Arabic, QR decodable from the PDF", async () => {
   const pdf = await api.call("GET", `/api/members/${created.id}/card.pdf`, undefined, {raw: true});
   assert.equal(pdf.status, 200);
   const file = path.join(app.dir, "card.pdf");
   fs.writeFileSync(file, Buffer.from(await pdf.arrayBuffer()));
   const size = pdfSize(file);
-  assert.deepEqual([size.w, size.h, size.pages], [100, 135, 1]);
+  assert.deepEqual([size.w, size.h, size.pages], [100, 145, 1]);
   assert.equal(decodePdf(file), created.url, "QR decoded from the PDF at 300 dpi");
   assert.equal(decodePdf(file, 150), created.url, "still decodes at 150 dpi");
   assert.match(execFileSync("pdffonts", [file]).toString(), /Tajawal/);
@@ -315,7 +315,7 @@ test("recto layout: default prints role/expiry/QR only; name and photo are optio
   assert.ok(html.includes(member.role), "role is printed");
   assert.ok(!html.includes('class="ph"'), "no photo by default");
   assert.ok(!html.includes(member.fullName), "member name is not printed by default");
-  // everything on, long name and long role, still fits at 100 x 135
+  // everything on, long name and long role, still fits at 100 x 145
   const draft = {fullName: "عبد الرحمن محمد الأمين بن عبد القادر بوزيان الحسني التلمساني الوهراني", role: "أمين المال المكلف بالشؤون الاجتماعية والتنسيق مع المكاتب البلدية"};
   const full = await api.call("POST", "/api/print-preview", {memberId: created.id, draft, config: {fields: {photo: true, name: true, number: true}}});
   assert.equal(full.json.layout.fits, true, JSON.stringify(full.json.layout));

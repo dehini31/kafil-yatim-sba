@@ -1,0 +1,219 @@
+"use strict";
+const {test, before, after} = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {execFileSync} = require("node:child_process");
+const sharp = require("sharp");
+const {PNG} = require("pngjs");
+const jsQR = require("jsqr");
+const {startApp, client, photoDataUrl, waitFor} = require("./helpers");
+const sheets = require("../server/sheet");
+const print = require("../server/print");
+
+let app, api, A, B;
+const DPI = 200, PXMM = DPI / 25.4;
+
+async function raster(pdfBuffer, name, page = 1) {
+  const file = path.join(app.dir, name + ".pdf");
+  fs.writeFileSync(file, pdfBuffer);
+  const out = path.join(app.dir, name + "-" + page);
+  execFileSync("pdftoppm", ["-r", String(DPI), "-f", String(page), "-l", String(page), "-png", "-singlefile", file, out]);
+  return PNG.sync.read(fs.readFileSync(out + ".png"));
+}
+function pageInfo(pdfBuffer, name) {
+  const file = path.join(app.dir, name + "-info.pdf");
+  fs.writeFileSync(file, pdfBuffer);
+  const text = execFileSync("pdfinfo", ["-f", "1", "-l", "9", "-box", file]).toString();
+  const mm = pt => Math.round(pt * 25.4 / 72 * 10) / 10;
+  const sizes = [...text.matchAll(/Page\s+\d+ size:\s+([\d.]+) x ([\d.]+) pts/g)].map(x => [mm(+x[1]), mm(+x[2])]);
+  return {pages: +/Pages:\s+(\d+)/.exec(text)[1], sizes};
+}
+const px = (png, x, y) => { const i = (png.width * y + x) * 4; return [png.data[i], png.data[i + 1], png.data[i + 2]]; };
+// Decode the QR inside a rectangle (mm) of the rasterised page.
+function decodeAt(png, rect) {
+  const x = Math.round(rect.x * PXMM), y = Math.round(rect.y * PXMM), w = Math.round(rect.w * PXMM), h = Math.round(rect.h * PXMM);
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const s = ((y + r) * png.width + x + c) * 4, d = (r * w + c) * 4;
+    data[d] = png.data[s]; data[d + 1] = png.data[s + 1]; data[d + 2] = png.data[s + 2]; data[d + 3] = 255;
+  }
+  const result = jsQR(data, w, h);
+  return result && result.data;
+}
+// Bounding box (mm) of the card's green background inside a region.
+function greenBox(png, region) {
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  const ys = Math.floor(region.y * PXMM), ye = Math.ceil((region.y + region.h) * PXMM), xs = Math.floor(region.x * PXMM), xe = Math.ceil((region.x + region.w) * PXMM);
+  for (let y = Math.max(0, ys); y < Math.min(png.height, ye); y++) for (let x = Math.max(0, xs); x < Math.min(png.width, xe); x++) {
+    const [r, g, b] = px(png, x, y);
+    if (Math.abs(r - 0x16) < 14 && Math.abs(g - 0x3f) < 14 && Math.abs(b - 0x38) < 14) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  }
+  return {x: x0 / PXMM, y: y0 / PXMM, w: (x1 - x0 + 1) / PXMM, h: (y1 - y0 + 1) / PXMM};
+}
+const dark = (png, xmm, ymm) => {
+  const cx = Math.round(xmm * PXMM), cy = Math.round(ymm * PXMM);
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const [r, g, b] = px(png, cx + dx, cy + dy);
+    if (r < 90 && g < 90 && b < 90) return true;
+  }
+  return false;
+};
+const near = (a, b, tol, label) => assert.ok(Math.abs(a - b) <= tol, `${label}: ${a.toFixed(2)} vs ${b} (±${tol})`);
+const get = async (url, opts) => api.call("GET", url, undefined, {raw: true, ...opts});
+
+async function createPublished(name, role, photo) {
+  const r = await api.call("POST", "/api/members", {fullName: name, role, expiresAt: "2099-12-31", photo});
+  return waitFor(async () => {
+    const m = (await api.call("GET", "/api/members/" + r.json.member.id)).json.member;
+    return m.publication.state === "published" && m.pdf.state === "ready" ? m : null;
+  });
+}
+
+before(async () => {
+  app = await startApp();
+  api = client(app.origin);
+  await api.login();
+  const photo = await photoDataUrl();
+  A = await createPublished("عضو ألف (TEST)", "مسؤول الإعلام", photo);
+  B = await createPublished("عضو باء (TEST)", "أمين المال", photo);
+});
+after(async () => { await app.close(); });
+
+test("constants: standard card is 100 x 145 mm and the stored PDF uses it", async () => {
+  assert.deepEqual([sheets.CARD.widthMm, sheets.CARD.heightMm], [100, 145]);
+  assert.deepEqual([A.pdf.config.widthMm, A.pdf.config.heightMm], [100, 145]);
+  const pdf = Buffer.from(await (await get(`/api/members/${A.id}/card.pdf`)).arrayBuffer());
+  assert.deepEqual(pageInfo(pdf, "stored"), {pages: 1, sizes: [[100, 145]]});
+});
+
+test("planSheet geometry: slots, gutters, margins and crop marks", () => {
+  const single = sheets.planSheet("single");
+  assert.deepEqual(single.page, {w: 210, h: 297});
+  assert.deepEqual(single.slots, [{col: 0, row: 0, x: 10, y: 10}]);
+  assert.equal(single.marks.length, 8);
+  assert.equal(single.markLength, sheets.MARKS.lengthMm);
+
+  const four = sheets.planSheet("a4-4up");
+  assert.deepEqual(four.page, {w: 210, h: 297});
+  assert.deepEqual(four.slots.map(s => [s.x, s.y]), [[3.5, 2], [106.5, 2], [3.5, 150], [106.5, 150]]);
+  assert.equal(four.marks.length, 32);
+  assert.ok(four.markLength > 0 && four.markLength <= 1.5 + 1e-9, "tick fits the 2 mm page margin");
+
+  const two = sheets.planSheet("a5-2up");
+  assert.deepEqual(two.page, {w: 210, h: 148});
+  assert.deepEqual(two.slots.map(s => [s.x, s.y]), [[3.5, 1.5], [106.5, 1.5]]);
+  assert.equal(two.marks.length, 16);
+  // marks never enter a card
+  for (const plan of [single, four, two]) for (const m of plan.marks) {
+    for (const s of plan.slots) {
+      const inside = (x, y) => x > s.x + 1e-6 && x < s.x + plan.card.w - 1e-6 && y > s.y + 1e-6 && y < s.y + plan.card.h - 1e-6;
+      assert.ok(!inside(m.x1, m.y1) && !inside(m.x2, m.y2));
+    }
+  }
+  assert.throws(() => sheets.planSheet("a5-2up", {w: 120, h: 145}), /لا يتسع/);
+  assert.throws(() => sheets.planSheet("nope"), /غير معروف/);
+  // back side mirrors columns for duplex printing
+  assert.deepEqual([0, 1].map(i => sheets.backSlot(two, i).col), [1, 0]);
+});
+
+test("back side model contains only the role title and the QR", () => {
+  const config = print.normalizeConfig(null, {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {qr: true, role: true}});
+  const model = print.makeModel({member: {fullName: "اسم", role: "مسؤول الإعلام", expiresAt: "2099-01-01"}, config, publicUrl: "https://dehini.com/kafil/members/abc12345/", side: "back"});
+  assert.deepEqual([...new Set(model.boxes.map(b => b.kind))].sort(), ["qr", "text"]);
+  assert.ok(model.layout.fits);
+  const text = model.boxes.find(b => b.kind === "text");
+  assert.ok(text.size > 8, "role title is large");
+  assert.equal(text.lines.join(" "), "مسؤول الإعلام");
+});
+
+test("single: one card top-left with crop marks, QR scans", async () => {
+  const r = await get(`/api/members/${A.id}/sheet.pdf?layout=single&side=front`);
+  assert.equal(r.status, 200);
+  const pdf = Buffer.from(await r.arrayBuffer());
+  assert.deepEqual(pageInfo(pdf, "single"), {pages: 1, sizes: [[210, 297]]});
+  const png = await raster(pdf, "single");
+  const box = greenBox(png, {x: 0, y: 0, w: 210, h: 297});
+  near(box.x, 10, 0.4, "left"); near(box.y, 10, 0.4, "top"); near(box.w, 100, 0.5, "width"); near(box.h, 145, 0.5, "height");
+  assert.equal(decodeAt(png, {x: 10, y: 10, w: 100, h: 145}), A.url);
+  // crop marks outside the four corners, on the extended card edges
+  const L = sheets.MARKS.offsetMm + 1;
+  for (const [x, y] of [[10, 10], [110, 10], [10, 155], [110, 155]]) {
+    const dx = x === 10 ? -1 : 1, dy = y === 10 ? -1 : 1;
+    assert.ok(dark(png, x + dx * L, y), `horizontal tick at ${x},${y}`);
+    assert.ok(dark(png, x, y + dy * L), `vertical tick at ${x},${y}`);
+  }
+  assert.ok(!dark(png, 150, 150), "nothing else on the sheet");
+});
+
+test("a4-4up: 2 x 2 cards on A4 with gutters and crop marks", async () => {
+  const r = await get(`/api/members/${A.id}/sheet.pdf?layout=a4-4up&side=front`);
+  const pdf = Buffer.from(await r.arrayBuffer());
+  assert.deepEqual(pageInfo(pdf, "four"), {pages: 1, sizes: [[210, 297]]});
+  const png = await raster(pdf, "four");
+  for (const s of sheets.planSheet("a4-4up").slots) {
+    const box = greenBox(png, {x: s.x - 1, y: s.y - 1, w: 102, h: 147});
+    near(box.x, s.x, 0.4, "x"); near(box.y, s.y, 0.4, "y"); near(box.w, 100, 0.5, "w"); near(box.h, 145, 0.5, "h");
+    assert.equal(decodeAt(png, {x: s.x, y: s.y, w: 100, h: 145}), A.url, `QR at ${s.x},${s.y}`);
+  }
+  // a mark sits in the 3 mm gutter between the columns, level with the card edge
+  assert.ok(dark(png, 3.5 + 100 + 0.5 + 0.8, 2), "gutter tick");
+  // two members -> one card each, remaining slots empty
+  const two = await api.call("POST", "/api/print-sheet", {layout: "a4-4up", side: "front", memberIds: [A.id, B.id]}, {raw: true});
+  const png2 = await raster(Buffer.from(await two.arrayBuffer()), "four2");
+  const slots = sheets.planSheet("a4-4up").slots;
+  assert.equal(decodeAt(png2, {x: slots[0].x, y: slots[0].y, w: 100, h: 145}), A.url);
+  assert.equal(decodeAt(png2, {x: slots[1].x, y: slots[1].y, w: 100, h: 145}), B.url);
+  assert.equal(decodeAt(png2, {x: slots[2].x, y: slots[2].y, w: 100, h: 145}), null, "empty slot");
+});
+
+test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => {
+  const r = await api.call("POST", "/api/print-sheet", {layout: "a5-2up", side: "both", memberIds: [A.id, B.id]}, {raw: true});
+  assert.equal(r.status, 200);
+  const pdf = Buffer.from(await r.arrayBuffer());
+  assert.deepEqual(pageInfo(pdf, "a5"), {pages: 2, sizes: [[210, 148], [210, 148]]});
+  const [s0, s1] = sheets.planSheet("a5-2up").slots;
+  const front = await raster(pdf, "a5", 1), back = await raster(pdf, "a5", 2);
+  for (const s of [s0, s1]) { const box = greenBox(front, {x: s.x - 1, y: s.y - 1, w: 102, h: 147}); near(box.x, s.x, 0.4, "x"); near(box.h, 145, 0.5, "h"); }
+  assert.equal(decodeAt(front, {x: s0.x, y: s0.y, w: 100, h: 145}), A.url);
+  assert.equal(decodeAt(front, {x: s1.x, y: s1.y, w: 100, h: 145}), B.url);
+  // duplex: the back of A (left on the front) is on the right
+  assert.equal(decodeAt(back, {x: s1.x, y: s1.y, w: 100, h: 145}), A.url);
+  assert.equal(decodeAt(back, {x: s0.x, y: s0.y, w: 100, h: 145}), B.url);
+  // back-only and the stored default stay available
+  const only = Buffer.from(await (await get(`/api/members/${A.id}/sheet.pdf?layout=a5-2up&side=back&copies=2`)).arrayBuffer());
+  assert.equal(pageInfo(only, "a5back").pages, 1);
+  const card = Buffer.from(await (await get(`/api/members/${A.id}/sheet.pdf?layout=card&side=both`)).arrayBuffer());
+  assert.deepEqual(pageInfo(card, "cardboth"), {pages: 2, sizes: [[100, 145], [100, 145]]});
+});
+
+test("sheet API validation and authorisation", async () => {
+  assert.equal((await get(`/api/members/${A.id}/sheet.pdf?layout=bogus`)).status, 422);
+  assert.equal((await get(`/api/members/${A.id}/sheet.pdf?layout=single&side=sideways`)).status, 422);
+  assert.equal((await get(`/api/members/${A.id}/sheet.pdf?layout=single&copies=0`)).status, 422);
+  assert.equal((await api.call("POST", "/api/print-sheet", {layout: "single", memberIds: []})).status, 422);
+  assert.equal((await api.call("POST", "/api/print-sheet", {layout: "single", memberIds: ["00000000-0000-4000-8000-000000000000"]})).status, 404);
+  const anon = client(app.origin);
+  assert.equal((await anon.call("GET", `/api/members/${A.id}/sheet.pdf?layout=single`)).status, 401);
+  assert.equal((await anon.call("POST", "/api/print-sheet", {layout: "single", memberIds: [A.id]})).status, 401);
+  // a card too wide for the sheet is refused, not clipped
+  await api.call("PUT", `/api/members/${B.id}/print`, {config: {widthMm: 120, heightMm: 145}});
+  assert.equal((await api.call("POST", "/api/print-sheet", {layout: "a5-2up", memberIds: [B.id]})).status, 422);
+  await api.call("PUT", `/api/members/${B.id}/print`, {config: null});
+});
+
+test("preview can show the back side", async () => {
+  const pv = await api.call("POST", "/api/print-preview", {memberId: A.id, side: "back"});
+  assert.equal(pv.status, 200);
+  const html = (await api.call("GET", "/api/print-preview/" + pv.json.token)).text;
+  assert.ok(html.includes('id="qr"') && !html.includes("صالحة إلى"), "back has QR and no validity line");
+  assert.equal((await api.call("POST", "/api/print-preview", {memberId: A.id, side: "x"})).status, 422);
+  // samples for review (written when SAMPLES_DIR is set)
+  if (process.env.SAMPLES_DIR) {
+    fs.mkdirSync(process.env.SAMPLES_DIR, {recursive: true});
+    for (const [layout, side] of [["single", "both"], ["a4-4up", "both"], ["a5-2up", "both"]]) {
+      const pdf = await api.call("POST", "/api/print-sheet", {layout, side, memberIds: [A.id, B.id], copies: layout === "single" ? 1 : undefined}, {raw: true});
+      fs.writeFileSync(path.join(process.env.SAMPLES_DIR, `sample-${layout}.pdf`), Buffer.from(await pdf.arrayBuffer()));
+    }
+  }
+});

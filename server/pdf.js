@@ -19,29 +19,38 @@ function circleOps(cx, cy, r) {
     appendBezierCurve(cx - r, cy - c, cx - c, cy - r, cx, cy - r), appendBezierCurve(cx + c, cy - r, cx + r, cy - c, cx + r, cy), closePath()];
 }
 
-async function render(model) {
-  const doc = await PDFDocument.create();
+// Fonts and the logo are embedded once per document; member photos are cached by key.
+async function createContext(doc, faces) {
   doc.registerFontkit(fontkit);
-  doc.setTitle("بطاقة عضو · كافل اليتيم");
-  doc.setProducer("Kafil El Yatim");
-  const W = model.w * PT, H = model.h * PT;
-  const page = doc.addPage([W, H]);
-  const X = mm => mm * PT, Y = mm => H - mm * PT;
-  const fonts = {
-    regular: await doc.embedFont(model.faces.regular.bytes, {subset: false}),
-    bold: await doc.embedFont(model.faces.bold.bytes, {subset: false})
-  };
-  const fontKeys = {regular: page.node.newFontDictionary(fonts.regular.name, fonts.regular.ref), bold: page.node.newFontDictionary(fonts.bold.name, fonts.bold.ref)};
   // pdf-lib reads `.buffer` and ignores byteOffset: small Node Buffers are views on a shared pool, so give it private copies.
   const own = buffer => Uint8Array.from(buffer);
+  const regular = await doc.embedFont(faces.regular.bytes, {subset: false});
+  const bold = await doc.embedFont(faces.bold.bytes, {subset: false});
   const logo = await doc.embedJpg(own(fs.readFileSync(path.join(root, "assets/logo.jpg"))));
-  const photo = model.photoBuffer ? await doc.embedJpg(own(model.photoBuffer)) : logo;
+  const photos = new Map();
+  return {
+    fonts: {regular, bold}, logo,
+    photo: async (key, buffer) => {
+      if (!buffer) return logo;
+      if (!photos.has(key)) photos.set(key, await doc.embedJpg(own(buffer)));
+      return photos.get(key);
+    }
+  };
+}
 
-  page.drawRectangle({x: 0, y: 0, width: W, height: H, color: color(GREEN)});
+// Draws one card model with its top-left corner at (ox, oy) mm on the page.
+async function drawCard(page, ctx, model, ox = 0, oy = 0, photoKey = "photo") {
+  const H = page.getHeight();
+  const X = mm => (ox + mm) * PT, Y = mm => H - (oy + mm) * PT;
+  const keys = {regular: page.node.newFontDictionary(ctx.fonts.regular.name, ctx.fonts.regular.ref), bold: page.node.newFontDictionary(ctx.fonts.bold.name, ctx.fonts.bold.ref)};
+  const photo = await ctx.photo(photoKey, model.photoBuffer);
+  const logo = ctx.logo;
+
+  page.drawRectangle({x: X(0), y: Y(model.h), width: model.w * PT, height: model.h * PT, color: color(GREEN)});
 
   // Gold rounded frame.
   const fr = model.frame, half = fr.bw / 2;
-  const x0 = fr.x + half, y0 = fr.y + half, x1 = fr.x + fr.w - half, y1 = fr.y + fr.h - half, r = fr.r - half;
+  const x0 = ox + fr.x + half, y0 = oy + fr.y + half, x1 = ox + fr.x + fr.w - half, y1 = oy + fr.y + fr.h - half, r = fr.r - half;
   const p = n => (n * PT).toFixed(3);
   page.drawSvgPath(`M ${p(x0 + r)} ${p(y0)} H ${p(x1 - r)} A ${p(r)} ${p(r)} 0 0 1 ${p(x1)} ${p(y0 + r)} V ${p(y1 - r)} A ${p(r)} ${p(r)} 0 0 1 ${p(x1 - r)} ${p(y1)} H ${p(x0 + r)} A ${p(r)} ${p(r)} 0 0 1 ${p(x0)} ${p(y1 - r)} V ${p(y0 + r)} A ${p(r)} ${p(r)} 0 0 1 ${p(x0 + r)} ${p(y0)} Z`,
     {x: 0, y: H, borderColor: color(GOLD), borderWidth: fr.bw * PT});
@@ -49,7 +58,7 @@ async function render(model) {
   for (const b of model.boxes) {
     if (b.kind === "text") {
       const face = b.bold ? model.faces.bold : model.faces.regular;
-      const key = b.bold ? fontKeys.bold : fontKeys.regular;
+      const key = b.bold ? keys.bold : keys.regular;
       b.lines.forEach((line, i) => {
         const shaped = face.shape(line);
         const top = b.y + i * b.lh;
@@ -94,13 +103,45 @@ async function render(model) {
           if (!row[cx]) { cx++; continue; }
           let end = cx;
           while (end < n && row[end]) end++;
-          d += `M ${p(b.x + (cx + 4) * cell)} ${p(b.y + (ry + 4) * cell)} h ${p((end - cx) * cell)} v ${p(cell)} h ${p(-(end - cx) * cell)} Z `;
+          d += `M ${p(ox + b.x + (cx + 4) * cell)} ${p(oy + b.y + (ry + 4) * cell)} h ${p((end - cx) * cell)} v ${p(cell)} h ${p(-(end - cx) * cell)} Z `;
           cx = end;
         }
       });
       page.drawSvgPath(d, {x: 0, y: H, color: color("#000000"), borderWidth: 0});
     }
   }
+}
+
+function newDocument() {
+  return PDFDocument.create().then(doc => {
+    doc.setTitle("بطاقة عضو · كافل اليتيم");
+    doc.setProducer("Kafil El Yatim");
+    return doc;
+  });
+}
+
+// One card on a page of exactly the card's size (the stored PDF).
+async function render(model) {
+  const doc = await newDocument();
+  const ctx = await createContext(doc, model.faces);
+  const page = doc.addPage([model.w * PT, model.h * PT]);
+  await drawCard(page, ctx, model);
   return {pdf: Buffer.from(await doc.save()), layout: model.layout};
 }
-module.exports = {render, close: async () => {}};
+
+// Print sheets. pages: [{pageMm: {w, h}, cards: [{model, x, y, key}], marks: [{x1,y1,x2,y2}], markStyle}]
+async function renderSheets(pages, faces, markStyle) {
+  const doc = await newDocument();
+  const ctx = await createContext(doc, faces);
+  for (const spec of pages) {
+    const page = doc.addPage([spec.pageMm.w * PT, spec.pageMm.h * PT]);
+    const H = page.getHeight();
+    for (const c of spec.cards) await drawCard(page, ctx, c.model, c.x, c.y, c.key);
+    for (const m of spec.marks) {
+      page.drawLine({start: {x: m.x1 * PT, y: H - m.y1 * PT}, end: {x: m.x2 * PT, y: H - m.y2 * PT}, thickness: markStyle.weightPt, color: color(markStyle.color)});
+    }
+  }
+  return Buffer.from(await doc.save());
+}
+
+module.exports = {render, renderSheets, close: async () => {}};

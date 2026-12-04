@@ -270,26 +270,54 @@ function previewPane(request) {
   };
   return {node: h("div", {}, wrap, notes), update};
 }
+const SHEET_LAYOUTS = [["card", "بطاقة واحدة بمقاسها (PDF)"], ["single", "ورقة A4 : بطاقة واحدة (أعلى اليسار)"], ["a4-4up", "ورقة A4 : 4 بطاقات (2×2)"], ["a5-2up", "ورقة A5 أفقية : بطاقتان"]];
+const SHEET_SIDES = [["front", "الوجه الأمامي"], ["back", "الوجه الخلفي (المنصب + QR)"], ["both", "الوجهان"]];
+
 function printPanel(dialog, m) {
   const settings = state.settings || {publicFields: {}, printDefaults: {}};
   const effective = m.pdf.config || m.print || settings.printDefaults;
   const msg = h("div");
+  const sideSelect = h("select", {"aria-label": "الوجه المعروض في المعاينة", onchange: () => pane.update()},
+    h("option", {value: "front"}, "معاينة : الوجه الأمامي"), h("option", {value: "back"}, "معاينة : الوجه الخلفي"));
   const trigger = debounce(() => pane.update(), 300);
   const form = printForm(m.print || effective, settings, trigger);
-  let pane;
-  pane = previewPane(() => api("POST", "/print-preview", {memberId: m.id, config: form.read()}));
+  const pane = previewPane(() => api("POST", "/print-preview", {memberId: m.id, config: form.read(), side: sideSelect.value}));
   pane.update();
   const run = (label, fn, cls = "btn") => h("button", {class: cls, onclick: async event => {
     event.target.disabled = true;
     try { await fn(); await dialog.refresh(); } catch (error) { notify(msg, "err", error.message); event.target.disabled = false; }
   }}, label);
+
+  // Print sheets (several cards per page, crop marks, front / back / both).
+  const layoutSelect = h("select", {name: "layout", "aria-label": "ورقة الطباعة"}, SHEET_LAYOUTS.map(([v, t]) => h("option", {value: v, selected: v === "a4-4up"}, t)));
+  const sideOut = h("select", {name: "side", "aria-label": "الوجه"}, SHEET_SIDES.map(([v, t]) => h("option", {value: v, selected: v === "both"}, t)));
+  const copies = h("input", {type: "number", name: "copies", min: 1, max: 400, placeholder: "تلقائي", "aria-label": "عدد النسخ", style: "width:110px"});
+  const download = h("button", {class: "btn primary", type: "button", onclick: async event => {
+    const button = event.target;
+    button.disabled = true;
+    try {
+      const query = new URLSearchParams({layout: layoutSelect.value, side: sideOut.value});
+      if (copies.value) query.set("copies", copies.value);
+      const response = await fetch(`${API}/members/${m.id}/sheet.pdf?${query}`, {credentials: "same-origin", headers: {"x-requested-with": "kafil-admin"}});
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "خطأ " + response.status);
+      const link = h("a", {href: URL.createObjectURL(await response.blob()), download: `${m.slug}-${layoutSelect.value}-${sideOut.value}.pdf`});
+      document.body.append(link); link.click(); link.remove();
+      notify(msg, "ok", `تم إنشاء ورقة الطباعة (${response.headers.get("x-sheet-pages") || "?"} صفحة).`);
+    } catch (error) { notify(msg, "err", error.message); }
+    button.disabled = false;
+  }}, "تنزيل ورقة الطباعة");
+
+  const previewNode = h("div", {}, sideSelect, pane.node);
   return h("div", {class: "card"}, h("h2", {}, "الطباعة (PDF)"),
-    h("div", {class: "grid2"}, form, pane.node),
+    h("div", {class: "grid2"}, form, previewNode),
     h("div", {class: "actions"},
       run("حفظ لهذه البطاقة وإعادة إنشاء PDF", () => api("PUT", `/members/${m.id}/print`, {config: form.read()}), "btn primary"),
       run("استخدام الإعدادات الافتراضية", () => api("PUT", `/members/${m.id}/print`, {config: null})),
       run("إعادة إنشاء PDF", () => api("POST", `/members/${m.id}/pdf`)),
       h("button", {class: "btn", onclick: () => { const f = pane.node.querySelector("iframe"); if (f) { f.contentWindow.focus(); f.contentWindow.print(); } }}, "طباعة / PDF (المتصفح)")), msg,
+    h("div", {class: "card sheet-box"}, h("h2", {}, "أوراق الطباعة (قص وتجميع)"),
+      h("p", {class: "muted"}, "تُرتَّب البطاقات على الورقة مع علامات القص. عند اختيار الوجهين تأتي صفحة الوجه الأمامي ثم صفحة الوجه الخلفي بعكس الأعمدة لتناسب الطباعة على الوجهين. النسخ : تلقائي = ملء الورقة."),
+      h("div", {class: "row grow"}, layoutSelect, sideOut, copies, download)),
     h("p", {class: "muted"}, "الطباعة عبر المتصفح : اختر «حفظ بصيغة PDF» والهوامش «بلا» والمقياس 100%."),
     h("p", {class: "muted"}, m.print ? "لهذه البطاقة إعداد خاص بها." : "تتبع هذه البطاقة الإعداد الافتراضي."));
 }
