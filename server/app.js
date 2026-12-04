@@ -8,6 +8,8 @@ const auth = require("./auth");
 const {Service} = require("./service");
 const pdf = require("./pdf");
 const qr = require("./qr");
+const printSheet = require("./print-sheet");
+const {Visits} = require("./visits");
 
 const MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json", ".jpg": "image/jpeg", ".png": "image/png", ".ttf": "font/ttf", ".txt": "text/plain", ".svg": "image/svg+xml"};
@@ -26,6 +28,9 @@ function createApp(options = {}) {
       : config.publisher === "ftp" ? new FtpPublisher(config) : new LocalPublisher(config);
   }
   const service = new Service({config, store, publisher, pdf: options.pdf || pdf, fetchImpl: options.fetchImpl});
+  // Page views can only be measured when this server serves the public site; GitHub/FTP static hosting is never counted.
+  const visits = config.publisher === "local" ? new Visits(config.dataDir) : null;
+  const MEMBER_PAGE = /^\/members\/([a-z0-9]{8})\/(?:index\.html)?$/;
 
   const send = (res, status, body, headers = {}) => {
     res.writeHead(status, {"x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store", ...headers});
@@ -81,6 +86,34 @@ function createApp(options = {}) {
     if (route === "/members" && method === "GET") return json(res, 200, {members: service.list({q: url.searchParams.get("q"), status: url.searchParams.get("status")})});
     if (route === "/members" && method === "POST") return json(res, 202, {member: await service.create(await body(req), actor)});
     if (route === "/print-preview" && method === "POST") return json(res, 200, await service.preview(await body(req)));
+    if (route === "/print-sheet" && method === "GET") {
+      return json(res, 200, {layouts: Object.entries(printSheet.LAYOUTS).map(([id, l]) => ({id, label: l.label, perPage: l.cols * l.rows})),
+        maxMembers: printSheet.MAX_MEMBERS, card: printSheet.CARD});
+    }
+    // POST (CSRF-guarded) with the selected ids; the response is the PDF itself, nothing is stored server-side.
+    if (route === "/print-sheet" && method === "POST") {
+      const {layout, memberIds, side} = printSheet.parseRequest(await body(req));
+      const members = memberIds.map(id => service.db.members.find(x => x.id === id));
+      if (members.some(x => !x)) return json(res, 404, {error: "بطاقة غير موجودة في التحديد."});
+      // Front needs the stored, ready PDF; back needs the verified public URL (its QR). "both" needs both.
+      const notReady = members.filter(x => (side !== "back" && (x.pdf?.state !== "ready" || !fs.existsSync(service.pdfFile(x))))
+        || (side !== "front" && !x.verifiedUrl));
+      if (notReady.length) return json(res, 409, {error: "ملف PDF غير جاهز لـ : " + notReady.map(x => x.fullName).join("، "), notReady: notReady.map(x => x.id)});
+      const cards = [];
+      for (const x of members) {
+        cards.push({label: x.fullName, bytes: side === "back" ? null : fs.readFileSync(service.pdfFile(x)), back: side === "front" ? null : await service.backPdf(x)});
+      }
+      const sheet = await printSheet.buildPrintSheet(layout, cards, {side});
+      const name = side === "front" ? `cards-${layout}.pdf` : `cards-${layout}-${side}.pdf`;
+      return send(res, 200, sheet, {"content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"`});
+    }
+    // Read-only public page view counts (never QR scans). Only measurable when this server serves the public pages.
+    if (route === "/visits" && method === "GET") {
+      if (!visits) return json(res, 200, {available: false, reason: "static"});
+      const counts = {};
+      for (const x of service.db.members) { const c = visits.get(x.slug); if (c) counts[x.id] = c.views; }
+      return json(res, 200, {available: true, mode: "local", since: visits.since, dedupe: "hour", counts});
+    }
     if ((m = /^\/print-preview\/([0-9a-f-]{36})$/.exec(route)) && method === "GET") {
       const entry = service.previews.get(m[1]);
       if (!entry) return send(res, 404, "Expired");
@@ -111,8 +144,15 @@ function createApp(options = {}) {
         return send(res, 200, qr.svg(member.verifiedUrl), {"content-type": "image/svg+xml", "content-disposition": `attachment; filename="${member.slug}-qr.svg"`});
       }
       if (action === "card.pdf" && method === "GET") {
+        // ?side=back -> reverse side (role + same QR), generated on demand; ?inline=1 -> open in the browser (preview).
+        const side = url.searchParams.get("side") || "front";
+        if (!["front", "back"].includes(side)) return json(res, 422, {error: "وجه البطاقة غير صالح."});
+        const disposition = url.searchParams.get("inline") === "1" ? "inline" : "attachment";
+        if (side === "back") {
+          return send(res, 200, await service.backPdf(member), {"content-type": "application/pdf", "content-disposition": `${disposition}; filename="${member.slug}-back.pdf"`});
+        }
         if (member.pdf?.state !== "ready" || !fs.existsSync(service.pdfFile(member))) return json(res, 409, {error: "ملف PDF غير متاح."});
-        return send(res, 200, fs.readFileSync(service.pdfFile(member)), {"content-type": "application/pdf", "content-disposition": `attachment; filename="${member.slug}.pdf"`});
+        return send(res, 200, fs.readFileSync(service.pdfFile(member)), {"content-type": "application/pdf", "content-disposition": `${disposition}; filename="${member.slug}.pdf"`});
       }
     }
     return json(res, 404, {error: "مسار غير معروف."});
@@ -147,6 +187,11 @@ function createApp(options = {}) {
       // Self-hosted publisher: this server also serves the public site (cards, registry, assets).
       if (config.publisher === "local") {
         const isAsset = url.pathname.startsWith("/assets/");
+        const page = req.method === "GET" && MEMBER_PAGE.exec(url.pathname);
+        // Count server-side (no cookie/script), only real member pages, never the admins' own visits.
+        if (page && service.db.members.some(x => x.slug === page[1]) && !auth.sessionAdmin(store, req)) {
+          visits.record(page[1], {ip: clientIp(req), userAgent: String(req.headers["user-agent"] || "")});
+        }
         return serveFile(res, config.siteDir, url.pathname.slice(1), {"cache-control": isAsset ? "public, max-age=3600" : "no-cache"});
       }
       if (url.pathname.startsWith("/assets/")) return serveFile(res, path.join(root, "assets"), url.pathname.slice(8));
@@ -158,6 +203,6 @@ function createApp(options = {}) {
       json(res, status, {error: status === 500 ? "خطأ داخلي." : error.message});
     }
   });
-  return {server, service, store, config, async close() { await new Promise(r => server.close(r)); await pdf.close(); }};
+  return {server, service, store, config, visits, async close() { await new Promise(r => server.close(r)); visits?.flush(); await pdf.close(); }};
 }
 module.exports = {createApp};

@@ -73,3 +73,13 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 textarea{width:100%;padding:8px 10px;border:1px solid #a7b8ae;border-radius:9px;background:#fff;font:inherit;resize:vertical}
 .link,input[dir=ltr]{direction:ltr;text-align:left}
 .preview-box iframe{left:0;right:auto}
+
+/* cards & printing tab */
+header.top nav{flex-wrap:wrap}
+.small{font-size:.82rem;font-weight:400}
+.visits{font-style:italic}
+.actions.tight{margin:0;gap:6px}
+.actions.tight .btn{min-height:36px;padding:5px 10px;font-size:.9rem}
+.sheet-bar select{width:auto;min-width:240px}
+table.cards input[type=checkbox]{width:20px;height:20px;vertical-align:middle}
+.b-building{background:#fbe9c6;color:var(--warn);border-color:#e0b25a}

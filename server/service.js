@@ -243,6 +243,15 @@ class Service {
     this.store.save();
     return this.view(m);
   }
+  // Back side, generated on demand (never stored): role + the QR of the verified public URL only.
+  // Uses the configuration the stored front PDF was built with, so both sides have the same size.
+  async backPdf(m) {
+    if (!m.verifiedUrl) throw fail(409, "البطاقة غير منشورة : رمز QR غير متاح.");
+    const config = m.pdf?.state === "ready" && m.pdf.config ? m.pdf.config : this.printConfig(m);
+    const model = print.makeBackModel({member: m, config, publicUrl: m.verifiedUrl});
+    if (!model.layout.fits) throw fail(409, "لم يُنشأ الوجه الخلفي : " + model.layout.issues.filter(i => i.blocking).map(i => i.message).join(" "));
+    return (await this.pdf.render(model)).pdf;
+  }
   regeneratePdf(id, actor) { return this.enqueue(() => this.buildPdf(this.find(id), actor)); }
   async setPrint(id, config, actor) {
     const m = this.find(id);

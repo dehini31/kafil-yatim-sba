@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const {chromium} = require("playwright");
+const {PDFDocument} = require("pdf-lib");
 const {startApp, PASSWORD} = require("./helpers");
 
 let app, browser, photoFile;
@@ -12,7 +13,7 @@ const shots = process.env.SHOTS_DIR;
 
 before(async () => {
   app = await startApp();
-  browser = await chromium.launch({args: ["--no-sandbox"]});
+  browser = await chromium.launch({executablePath: process.env.CHROME_PATH || undefined, args: ["--no-sandbox"]});
   photoFile = path.join(app.dir, "portrait.jpg");
   await sharp({create: {width: 700, height: 900, channels: 3, background: "#6b8f71"}}).jpeg().toFile(photoFile);
 });
@@ -103,4 +104,30 @@ test("public card at 320px, 360px and desktop", async () => {
     if (shots) await page.screenshot({path: path.join(shots, `public-${w}.png`), fullPage: true});
     await context.close();
   }
+});
+
+test("card management tab downloads matched front/back print sheet", async () => {
+  const context = await browser.newContext({viewport: {width: 1280, height: 800}, acceptDownloads: true});
+  const page = await context.newPage();
+  await page.goto(app.origin + "/kafil/admin/");
+  await page.fill("input[name=email]", "admin@example.test");
+  await page.fill("input[name=password]", PASSWORD);
+  await page.click("button[type=submit]");
+  await page.getByRole("button", {name: "البطاقات والطباعة"}).click();
+  await page.getByText("طباعة مجمّعة").waitFor();
+  const checkbox = page.locator("#cards-list tbody input[type=checkbox]:not([disabled])").first();
+  await checkbox.check();
+  await page.locator("select[aria-label='وجه الطباعة']").selectOption("both");
+  if (shots) await page.screenshot({path: path.join(shots, "cards-management.png"), fullPage: true});
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", {name: "تنزيل ورقة الطباعة للمحدد"}).click()
+  ]);
+  assert.match(download.suggestedFilename(), /-both\.pdf$/);
+  const bytes = fs.readFileSync(await download.path());
+  const doc = await PDFDocument.load(bytes);
+  assert.equal(doc.getPageCount(), 2, "one selected member prints matching front and back");
+  await page.getByRole("button", {name: "تفاصيل البطاقة"}).first().click();
+  assert.ok(await page.getByRole("link", {name: "تنزيل الخلفي"}).last().isVisible());
+  await context.close();
 });

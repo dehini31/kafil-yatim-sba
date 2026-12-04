@@ -22,7 +22,7 @@ function circleOps(cx, cy, r) {
 async function render(model) {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  doc.setTitle("بطاقة عضو · كافل اليتيم");
+  doc.setTitle(model.title || "بطاقة عضو · كافل اليتيم");
   doc.setProducer("Kafil El Yatim");
   const W = model.w * PT, H = model.h * PT;
   const page = doc.addPage([W, H]);
@@ -34,7 +34,8 @@ async function render(model) {
   const fontKeys = {regular: page.node.newFontDictionary(fonts.regular.name, fonts.regular.ref), bold: page.node.newFontDictionary(fonts.bold.name, fonts.bold.ref)};
   // pdf-lib reads `.buffer` and ignores byteOffset: small Node Buffers are views on a shared pool, so give it private copies.
   const own = buffer => Uint8Array.from(buffer);
-  const logo = await doc.embedJpg(own(fs.readFileSync(path.join(root, "assets/logo.jpg"))));
+  // The back side carries no logo/photo: do not even embed the image (front path unchanged).
+  const logo = model.side === "back" ? null : await doc.embedJpg(own(fs.readFileSync(path.join(root, "assets/logo.jpg"))));
   const photo = model.photoBuffer ? await doc.embedJpg(own(model.photoBuffer)) : logo;
 
   page.drawRectangle({x: 0, y: 0, width: W, height: H, color: color(GREEN)});
