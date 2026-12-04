@@ -2,6 +2,7 @@
 // Layout model of the printed card. One model feeds both the PDF drawing and the HTML preview,
 // so what you preview is what prints. Units: millimetres, origin top-left, y down.
 const qr = require("./qr");
+const {CARD} = require("./sheet");
 const {loadFaces, wrap} = require("./text");
 
 const ASSOCIATION = "الجمعية الخيرية كافل اليتيم الوطنية";
@@ -10,11 +11,16 @@ const MIN_MODULE_MM = 0.33; // below this a phone camera struggles to resolve th
 const dmy = d => d.split("-").reverse().join("/");
 const GOLD = "#e9bd76", LIGHT_GOLD = "#f5d299", WHITE = "#fffefa", SOFT = "#e3eee8";
 
+function textBlock(face, str, sizeMm, lhf, color, bold, maxW) {
+  const lines = wrap(face, str, sizeMm, maxW);
+  return {kind: "text", lines, size: sizeMm, lh: sizeMm * lhf, bold, color, face, h: lines.length * sizeMm * lhf};
+}
+
 function layoutCard({member, config, publicUrl, photoBuffer, size}) {
   const {w, h} = size;
   const landscape = w > h;
   const short = Math.min(w, h), long = Math.max(w, h);
-  const u = Math.min(short / 100, long / 135);
+  const u = Math.min(short / CARD.widthMm, long / CARD.heightMm); // design reference = the standard card size
   const f = config.fields;
   const faces = loadFaces();
   const qrMm = Math.round(36 * u * 10) / 10;
@@ -25,10 +31,7 @@ function layoutCard({member, config, publicUrl, photoBuffer, size}) {
   const showRole = !!(f.role && member.role);
   const issues = [];
 
-  function text(face, str, sizeMm, lhf, color, bold, maxW) {
-    const lines = wrap(face, str, sizeMm, maxW);
-    return {kind: "text", lines, size: sizeMm, lh: sizeMm * lhf, bold, color, face, h: lines.length * sizeMm * lhf};
-  }
+  const text = textBlock;
 
   function build(k) {
     const regular = faces.regular, bold = faces.bold;
@@ -110,4 +113,50 @@ function layoutCard({member, config, publicUrl, photoBuffer, size}) {
     layout: {ready: true, issues, qrMm: f.qr ? qrMm : 0, moduleMm, scale: k, fits: !issues.some(i => i.blocking)}
   };
 }
-module.exports = {layoutCard, MIN_MODULE_MM, ASSOCIATION, OFFICE, GOLD};
+// Reverse side: only a large role title and the QR code.
+const BACK = {roleSizeU: 11, qrU: 44, gapU: 6};
+function layoutBack({member, config, publicUrl, size}) {
+  const {w, h} = size;
+  const landscape = w > h;
+  const short = Math.min(w, h), long = Math.max(w, h);
+  const u = Math.min(short / CARD.widthMm, long / CARD.heightMm);
+  const faces = loadFaces();
+  const showQr = config.fields.qr !== false;
+  const qrMm = showQr ? Math.round(BACK.qrU * u * 10) / 10 : 0;
+  const left = (3.2 + 0.4 + 2.4) * u, top = (3.2 + 0.4 + 3.5) * u;
+  const cw = w - 2 * left, ch = h - 2 * top;
+  const mainW = landscape && showQr ? cw - qrMm - 2 * u : cw;
+  const issues = [];
+  const role = member.role ? String(member.role) : "";
+  const build = k => {
+    const item = role ? textBlock(faces.bold, role, BACK.roleSizeU * k * u, 1.3, WHITE, true, mainW) : null;
+    const items = [item, !landscape && showQr ? {kind: "qr", s: qrMm, h: qrMm} : null].filter(Boolean);
+    const gap = BACK.gapU * k * u;
+    const total = items.reduce((sum, it) => sum + it.h, 0) + gap * Math.max(items.length - 1, 0);
+    return {items, gap, total, fits: total <= ch + 0.01 && !(landscape && showQr && qrMm > ch + 0.01)};
+  };
+  let k = 1, built = build(k);
+  while (!built.fits && k > 0.4) { k = Math.round((k - 0.05) * 100) / 100; built = build(k); }
+  if (!built.fits) issues.push({code: "overflow", blocking: true, message: "المحتوى المختار لا يتسع في هذا المقاس : كبّر البطاقة أو عطّل بعض الحقول."});
+  const modules = qr.modules(publicUrl) + 8;
+  const moduleMm = qrMm / modules;
+  if (showQr && moduleMm < MIN_MODULE_MM) issues.push({code: "qr-small", blocking: true, message: `رمز QR صغير جداً فلا يُقرأ بشكل موثوق (الوحدة < ${MIN_MODULE_MM} ملم).`});
+  const cx = landscape && showQr ? left + mainW / 2 : left + cw / 2;
+  const boxes = [];
+  const free = Math.max(0, ch - built.total);
+  const edge = free / (built.items.length + 1);
+  let y = top + edge;
+  for (const it of built.items) {
+    if (it.kind === "text") boxes.push({kind: "text", cx, y, lines: it.lines, size: it.size, lh: it.lh, bold: true, color: WHITE, w: mainW});
+    else boxes.push({kind: "qr", x: cx - it.s / 2, y, s: it.s});
+    y += it.h + built.gap + edge;
+  }
+  if (landscape && showQr) boxes.push({kind: "qr", x: left + cw - qrMm, y: top + (ch - qrMm) / 2, s: qrMm});
+  return {
+    w, h, u, k, landscape, boxes, issues, faces, publicUrl, side: "back",
+    frame: {x: 3.2 * u, y: 3.2 * u, w: w - 6.4 * u, h: h - 6.4 * u, r: 5 * u, bw: 0.4 * u},
+    layout: {ready: true, issues, qrMm, moduleMm, scale: k, fits: !issues.some(i => i.blocking)}
+  };
+}
+
+module.exports = {layoutCard, layoutBack, BACK, MIN_MODULE_MM, ASSOCIATION, OFFICE, GOLD};

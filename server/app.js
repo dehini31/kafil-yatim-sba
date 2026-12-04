@@ -81,6 +81,10 @@ function createApp(options = {}) {
     if (route === "/members" && method === "GET") return json(res, 200, {members: service.list({q: url.searchParams.get("q"), status: url.searchParams.get("status")})});
     if (route === "/members" && method === "POST") return json(res, 202, {member: await service.create(await body(req), actor)});
     if (route === "/print-preview" && method === "POST") return json(res, 200, await service.preview(await body(req)));
+    if (route === "/print-sheet" && method === "POST") {
+      const {pdf, info} = await service.sheetPdf(await body(req), actor);
+      return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="sheet-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages)});
+    }
     if ((m = /^\/print-preview\/([0-9a-f-]{36})$/.exec(route)) && method === "GET") {
       const entry = service.previews.get(m[1]);
       if (!entry) return send(res, 404, "Expired");
@@ -109,6 +113,11 @@ function createApp(options = {}) {
       if (action === "qr.svg" && method === "GET") {
         if (!member.verifiedUrl) return json(res, 409, {error: "البطاقة غير منشورة : رمز QR غير متاح."});
         return send(res, 200, qr.svg(member.verifiedUrl), {"content-type": "image/svg+xml", "content-disposition": `attachment; filename="${member.slug}-qr.svg"`});
+      }
+      if (action === "sheet.pdf" && method === "GET") {
+        const q = Object.fromEntries(url.searchParams);
+        const {pdf, info} = await service.sheetPdf({memberIds: [id], layout: q.layout || "single", side: q.side || "front", copies: q.copies}, actor);
+        return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="${member.slug}-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages)});
       }
       if (action === "card.pdf" && method === "GET") {
         if (member.pdf?.state !== "ready" || !fs.existsSync(service.pdfFile(member))) return json(res, 409, {error: "ملف PDF غير متاح."});

@@ -3,13 +3,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {root} = require("./config");
 const qr = require("./qr");
-const {layoutCard, MIN_MODULE_MM, GOLD} = require("./card");
+const {layoutCard, layoutBack, MIN_MODULE_MM, GOLD} = require("./card");
+const {CARD} = require("./sheet");
 
 const FIELD_KEYS = ["logo", "association", "office", "photo", "name", "role", "expiry", "number", "qr"];
 const MIN_MM = 40, MAX_MM = 300;
 
 function normalizeConfig(input, defaults) {
-  const base = defaults || {widthMm: 100, heightMm: 135, orientation: "portrait", fields: {}};
+  const base = defaults || {widthMm: CARD.widthMm, heightMm: CARD.heightMm, orientation: "portrait", fields: {}};
   const src = input && typeof input === "object" ? input : {};
   const num = (value, fallback) => {
     const n = Number(value ?? fallback);
@@ -47,8 +48,9 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "
 const n = v => Math.round(v * 1000) / 1000;
 
 // Layout model for a member + configuration (shared by the PDF and the preview).
-function makeModel({member, config, publicUrl, photoBuffer}) {
-  return layoutCard({member, config, publicUrl, photoBuffer, size: pageSize(config)});
+function makeModel({member, config, publicUrl, photoBuffer, side = "front"}) {
+  const size = pageSize(config);
+  return side === "back" ? layoutBack({member, config, publicUrl, size}) : layoutCard({member, config, publicUrl, photoBuffer, size});
 }
 
 // Self-contained, script-free HTML drawn from the same model as the PDF (also used for browser printing).

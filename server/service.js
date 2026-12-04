@@ -5,6 +5,7 @@ const {id: newId, randomSlug, validSlug, validDate, statusOf, today, sha} = requ
 const photo = require("./photo");
 const site = require("./site");
 const print = require("./print");
+const sheets = require("./sheet");
 
 const fail = (status, message) => Object.assign(new Error(message), {status});
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -243,6 +244,46 @@ class Service {
     this.store.save();
     return this.view(m);
   }
+  // Print sheets: layout = card | single | a4-4up | a5-2up, side = front | back | both.
+  // One member => copies fill the sheet; several members => one card each (extra slots stay empty).
+  async sheetPdf({memberIds, layout = "single", side = "front", copies}, actor) {
+    if (!sheets.LAYOUTS[layout]) throw fail(422, "نمط الطباعة غير معروف.");
+    if (!sheets.SIDES.includes(side)) throw fail(422, "الوجه غير صالح.");
+    const ids = [...new Set(Array.isArray(memberIds) ? memberIds : [])];
+    if (!ids.length || ids.length > 200) throw fail(422, "اختر عضواً واحداً على الأقل.");
+    const members = ids.map(id => this.find(id));
+    for (const m of members) if (!m.verifiedUrl) throw fail(409, "يجب نشر البطاقة أولاً : " + m.fullName);
+    const configs = members.map(m => this.printConfig(m));
+    const sizes = configs.map(c => print.pageSize(c));
+    if (sizes.some(z => z.w !== sizes[0].w || z.h !== sizes[0].h)) throw fail(422, "مقاسات الطباعة مختلفة بين الأعضاء المختارين.");
+    const plan = sheets.planSheet(layout, {w: sizes[0].w, h: sizes[0].h});
+    let count = copies == null || copies === "" ? (members.length === 1 ? plan.perSheet : 1) : Number(copies);
+    if (!Number.isInteger(count) || count < 1 || count > 400) throw fail(422, "عدد النسخ غير صالح.");
+    const cards = [];
+    members.forEach((m, i) => { for (let c = 0; c < count; c++) cards.push(i); });
+    const models = members.map((m, i) => ({
+      front: print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, photoBuffer: this.photoBuffer(m), side: "front"}),
+      back: print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, side: "back"})
+    }));
+    for (const [i, mm] of models.entries()) {
+      for (const model of [side !== "back" && mm.front, side !== "front" && mm.back]) {
+        if (model && !model.layout.fits) throw fail(422, members[i].fullName + " : " + model.layout.issues.filter(x => x.blocking).map(x => x.message).join(" "));
+      }
+    }
+    const pages = [];
+    for (let start = 0; start < cards.length; start += plan.perSheet) {
+      const chunk = cards.slice(start, start + plan.perSheet);
+      if (side !== "back") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => ({model: models[mi].front, x: plan.slots[slot].x, y: plan.slots[slot].y, key: members[mi].id}))});
+      if (side !== "front") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => {
+        const target = sheets.backSlot(plan, slot);
+        return {model: models[mi].back, x: target.x, y: target.y, key: members[mi].id};
+      })});
+    }
+    const pdf = await this.pdf.renderSheets(pages, models[0].front.faces, sheets.MARKS);
+    this.store.audit(actor, "print.sheet", {layout, side, cards: cards.length});
+    this.store.save();
+    return {pdf, info: {layout, side, pages: pages.length, pageMm: plan.page, cardMm: plan.card, perSheet: plan.perSheet, cards: cards.length, markLengthMm: plan.markLength}};
+  }
   regeneratePdf(id, actor) { return this.enqueue(() => this.buildPdf(this.find(id), actor)); }
   async setPrint(id, config, actor) {
     const m = this.find(id);
@@ -252,7 +293,8 @@ class Service {
   }
 
   // Preview = the exact HTML document the PDF is printed from.
-  async preview({memberId, draft = {}, config}) {
+  async preview({memberId, draft = {}, config, side = "front"}) {
+    if (!["front", "back"].includes(side)) throw fail(422, "الوجه غير صالح.");
     let member, url;
     if (memberId) {
       const m = this.find(memberId);
@@ -264,7 +306,7 @@ class Service {
     }
     const cfg = print.normalizeConfig(config ?? (memberId ? member.print : null), this.db.settings.printDefaults);
     const image = draft.photo ? await photo.normalize(draft.photo) : memberId ? this.photoBuffer(this.find(memberId)) : null;
-    const model = print.makeModel({member, config: cfg, publicUrl: url, photoBuffer: image});
+    const model = print.makeModel({member, config: cfg, publicUrl: url, photoBuffer: image, side});
     const html = print.buildHtml(model);
     const layout = model.layout;
     const token = newId();

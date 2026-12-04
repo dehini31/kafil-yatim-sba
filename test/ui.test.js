@@ -59,6 +59,13 @@ for (const [label, viewport] of [["mobile", {width: 360, height: 740}], ["deskto
     assert.match(qr.suggestedFilename(), /-qr\.png$/);
     const [pdf] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("link", {name: "تنزيل PDF"}).click()]);
     assert.match(pdf.suggestedFilename(), /\.pdf$/);
+    // print sheets: pick A4 2x2, both sides, download
+    await dialog.locator("select[name=layout]").selectOption("a4-4up");
+    await dialog.locator("select[name=side]").selectOption("both");
+    const [sheet] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click()]);
+    assert.match(sheet.suggestedFilename(), /-a4-4up-both\.pdf$/);
+    // preview can switch to the back side (role + QR only)
+    await dialog.locator("select[aria-label]").first().waitFor();
     if (shots) await page.screenshot({path: path.join(shots, `admin-${label}.png`), fullPage: false});
     if (label === "mobile") assert.ok(await noHorizontalScroll(page), "admin has no horizontal scroll at 360px");
     // change print size in the UI and see the preview resize
