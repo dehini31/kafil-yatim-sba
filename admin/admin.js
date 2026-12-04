@@ -14,7 +14,37 @@ const PRINT_FIELDS = [
   ["photo", "الصورة", "photo"], ["name", "الاسم الكامل", "always"], ["role", "المنصب", "role"],
   ["expiry", "تاريخ الانتهاء", "expiry"], ["number", "رقم العضوية", "memberNumber"], ["qr", "رمز QR", null]
 ];
-let state = {me: null, members: [], settings: null, q: "", status: "", tab: "members", timer: null};
+const SHEET_LAYOUTS = [["a4-4up", "A4 عمودي · 4 بطاقات (2×2)"], ["a5-2up", "A5 أفقي · بطاقتان"], ["a4-single", "A4 · بطاقة واحدة أعلى اليسار"]];
+// Printer setting that turns the sheet about its vertical axis (matches server/print-sheet.js LAYOUTS.duplex).
+const SHEET_DUPLEX = {"a4-4up": "القلب على الحافة الطويلة", "a5-2up": "القلب على الحافة القصيرة", "a4-single": "القلب على الحافة الطويلة"};
+const SHEET_SIDES = [["front", "الوجه الأمامي فقط"], ["back", "الوجه الخلفي فقط"], ["both", "الوجهان (أمامي ثم خلفي لكل ورقة)"]];
+const SHEET_MAX = 40;
+let state = {me: null, members: [], settings: null, q: "", status: "", tab: "members", timer: null, selected: new Set(), sheetLayout: "a4-4up", sheetSide: "front", visits: null};
+
+/* ---------- public page views (never QR scans) ---------- */
+async function loadVisits() {
+  try { state.visits = await api("GET", "/visits"); } catch { state.visits = {available: false, reason: "error"}; }
+}
+function visitsText(id) {
+  const v = state.visits;
+  if (!v) return "مشاهدات الصفحة العامة : …";
+  if (!v.available) {
+    return v.reason === "static"
+      ? "مشاهدات الصفحة العامة : غير متاحة — الصفحات العامة مستضافة بشكل ثابت (GitHub/FTP) ولا تمر عبر هذا الخادم، فلا يمكن عدّها."
+      : "مشاهدات الصفحة العامة : تعذّر التحميل.";
+  }
+  return `مشاهدات الصفحة العامة : ${v.counts[id] || 0} (منذ ${v.since.slice(0, 10)} · زائر واحد كل ساعة · ليست عمليات مسح QR)`;
+}
+const pdfLink = (m, side, inline) => `${API}/members/${m.id}/card.pdf?${side === "back" ? "side=back&" : ""}${inline ? "inline=1" : ""}`.replace(/[?&]$/, "");
+// Preview (opens the PDF in a new tab) + download for one side; disabled when that side cannot be produced.
+function sideButtons(m, side) {
+  const ok = side === "back" ? m.verified : m.pdf.state === "ready";
+  const label = side === "back" ? "الخلفي" : "الأمامي";
+  return ok
+    ? [h("a", {class: "btn", href: pdfLink(m, side, true), target: "_blank", rel: "noopener"}, "معاينة " + label),
+      h("a", {class: "btn", href: pdfLink(m, side, false)}, "تنزيل " + label)]
+    : [h("button", {class: "btn", disabled: true}, "معاينة " + label), h("button", {class: "btn", disabled: true}, "تنزيل " + label)];
+}
 
 function h(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -41,6 +71,24 @@ async function api(method, url, data) {
   if (response.status === 401 && url !== "/login") { state.me = null; render(); throw new Error(body.error || "انتهت الجلسة."); }
   if (!response.ok) throw new Error(body.error || "خطأ " + response.status);
   return body;
+}
+// Same CSRF headers as api(), but the successful response is a PDF to download (errors stay JSON).
+async function downloadPdf(url, data, filename) {
+  const response = await fetch(API + url, {
+    method: "POST", credentials: "same-origin",
+    headers: {"content-type": "application/json", "x-requested-with": "kafil-admin"}, body: JSON.stringify(data)
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    if (response.status === 401) { state.me = null; render(); }
+    throw new Error(body.error || "خطأ " + response.status);
+  }
+  const href = URL.createObjectURL(await response.blob());
+  const link = h("a", {href, download: filename, hidden: true});
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 60000);
 }
 function notify(container, kind, message) {
   container.replaceChildren(h("div", {class: "notice " + kind, role: kind === "err" ? "alert" : "status"}, message));
@@ -81,21 +129,26 @@ function render() {
   const tab = (id, label) => h("button", {class: "tab", "aria-current": String(state.tab === id), onclick: () => { state.tab = id; render(); if (id === "settings") loadSettings(); }}, label);
   app.replaceChildren(
     h("header", {class: "top"}, h("img", {src: ASSETS + "logo.jpg", alt: ""}), h("h1", {}, "كافل اليتيم · سيدي بلعباس"),
-      h("nav", {}, tab("members", "الأعضاء"), tab("settings", "الإعدادات"),
+      h("nav", {}, tab("members", "الأعضاء"), tab("cards", "البطاقات والطباعة"), tab("settings", "الإعدادات"),
         h("button", {class: "tab", onclick: async () => { await api("POST", "/logout"); state.me = null; render(); }}, "تسجيل الخروج"))),
     h("main", {id: "main"}));
-  if (state.tab === "members") renderMembers(); else renderSettings();
+  if (state.tab === "members") renderMembers();
+  else if (state.tab === "cards") renderCards();
+  else renderSettings();
+}
+function filters() {
+  const search = h("input", {type: "search", placeholder: "بحث بالاسم أو الرقم", "aria-label": "بحث", value: state.q,
+    oninput: debounce(event => { state.q = event.target.value; loadMembers(); }, 250)});
+  const select = h("select", {"aria-label": "تصفية حسب الحالة", onchange: event => { state.status = event.target.value; loadMembers(); }},
+    h("option", {value: ""}, "كل الحالات"), ...Object.entries(L.status).map(([k, v]) => h("option", {value: k, selected: state.status === k}, v)));
+  return [search, select];
 }
 
 /* ---------- members list ---------- */
 function renderMembers() {
   const main = document.getElementById("main");
-  const search = h("input", {type: "search", placeholder: "بحث بالاسم أو الرقم", "aria-label": "بحث", value: state.q,
-    oninput: debounce(event => { state.q = event.target.value; loadMembers(); }, 250)});
-  const select = h("select", {"aria-label": "تصفية حسب الحالة", onchange: event => { state.status = event.target.value; loadMembers(); }},
-    h("option", {value: ""}, "كل الحالات"), ...Object.entries(L.status).map(([k, v]) => h("option", {value: k, selected: state.status === k}, v)));
   main.replaceChildren(
-    h("div", {class: "card"}, h("div", {class: "row grow"}, search, select,
+    h("div", {class: "card"}, h("div", {class: "row grow"}, ...filters(),
       h("button", {class: "btn primary", onclick: () => openForm()}, "+ عضو جديد"))),
     h("div", {class: "card", id: "list"}));
   drawList();
@@ -109,6 +162,7 @@ async function loadMembers() {
   if (state.members.some(m => ["saving", "publishing"].includes(m.publication.state) || m.pdf.state === "building")) state.timer = setTimeout(() => loadMembers().catch(() => {}), 1500);
 }
 function drawList() {
+  if (state.tab === "cards") return drawCards();
   const box = document.getElementById("list");
   if (!box) return;
   if (!state.members.length) return box.replaceChildren(h("p", {class: "muted"}, "لا يوجد أعضاء."));
@@ -121,6 +175,78 @@ function drawList() {
       h("td", {}, badge(m.status, L.status[m.status]), " ", h("span", {class: "muted"}, m.expiresAt)),
       h("td", {}, badge(m.publication.state, L.pub[m.publication.state])),
       h("td", {}, h("button", {class: "btn", onclick: () => openDetail(m.id)}, "فتح")))))));
+}
+
+/* ---------- cards & printing ---------- */
+function renderCards() {
+  const main = document.getElementById("main");
+  const layout = h("select", {"aria-label": "تخطيط ورقة الطباعة", onchange: event => { state.sheetLayout = event.target.value; }},
+    SHEET_LAYOUTS.map(([id, label]) => h("option", {value: id, selected: state.sheetLayout === id}, label)));
+  const duplexHint = h("p", {class: "muted small", id: "duplex-hint"});
+  const showHint = () => {
+    duplexHint.textContent = state.sheetSide === "front" ? ""
+      : `الوجه الخلفي: تُعكس مواضع البطاقات يميناً/يساراً على الورقة (المحتوى نفسه غير معكوس) ليقع كل ظهر خلف وجهه. `
+        + `في الطباعة على الوجهين اختر « ${SHEET_DUPLEX[state.sheetLayout]} » وبمقياس 100%. جرّب ورقة واحدة أولاً وتحقق من تطابق علامات القص بوضع الورقة أمام الضوء.`;
+  };
+  layout.addEventListener("change", showHint);
+  const sideSelect = h("select", {"aria-label": "وجه الطباعة", onchange: event => { state.sheetSide = event.target.value; showHint(); }},
+    SHEET_SIDES.map(([id, label]) => h("option", {value: id, selected: state.sheetSide === id}, label)));
+  const msg = h("div", {id: "cards-msg"});
+  const printButton = h("button", {class: "btn primary", id: "sheet-print", onclick: async event => {
+    const ids = state.members.filter(m => state.selected.has(m.id)).map(m => m.id);
+    if (!ids.length) return notify(msg, "err", "اختر بطاقة واحدة على الأقل.");
+    event.target.disabled = true;
+    notify(msg, "warn", "جارٍ تجهيز ورقة الطباعة…");
+    const side = state.sheetSide;
+    try {
+      await downloadPdf("/print-sheet", {layout: state.sheetLayout, memberIds: ids, side}, side === "front" ? `cards-${state.sheetLayout}.pdf` : `cards-${state.sheetLayout}-${side}.pdf`);
+      notify(msg, "ok", `تم تنزيل ورقة الطباعة (${ids.length} بطاقة). اطبع بمقياس 100% دون ملاءمة للصفحة.`);
+    } catch (error) { notify(msg, "err", error.message); }
+    event.target.disabled = false;
+  }}, "تنزيل ورقة الطباعة للمحدد");
+  main.replaceChildren(
+    h("div", {class: "card"}, h("div", {class: "row grow"}, ...filters())),
+    h("div", {class: "card"}, h("h2", {}, "طباعة مجمّعة"),
+      h("p", {class: "muted"}, `تُجمع ملفات PDF الجاهزة (100 × 135 ملم) على ورق قياسي مع علامات القص. الحد الأقصى ${SHEET_MAX} بطاقة. الوجه الخلفي يحمل المنصب ورمز QR نفسه فقط.`),
+      h("div", {class: "row sheet-bar"}, layout, sideSelect, printButton, h("span", {class: "muted", id: "sel-count"})), duplexHint, msg),
+    h("div", {class: "card", id: "cards-list"}));
+  showHint();
+  drawCards();
+  if (!state.visits) loadVisits().then(drawCards);
+}
+function drawCards() {
+  const box = document.getElementById("cards-list");
+  if (!box) return;
+  // Keep only selections that are still printable and visible.
+  for (const id of state.selected) if (!state.members.some(m => m.id === id && m.pdf.state === "ready")) state.selected.delete(id);
+  const ready = state.members.filter(m => m.pdf.state === "ready");
+  const count = document.getElementById("sel-count");
+  if (count) count.textContent = `${state.selected.size} محددة`;
+  const sheetButton = document.getElementById("sheet-print");
+  if (sheetButton) sheetButton.disabled = !state.selected.size || state.selected.size > SHEET_MAX;
+  if (!state.members.length) return box.replaceChildren(h("p", {class: "muted"}, "لا يوجد أعضاء."));
+  const all = h("input", {type: "checkbox", "aria-label": "تحديد كل البطاقات الجاهزة", disabled: !ready.length,
+    checked: ready.length > 0 && ready.every(m => state.selected.has(m.id)),
+    onchange: event => { for (const m of ready) event.target.checked ? state.selected.add(m.id) : state.selected.delete(m.id); drawCards(); }});
+  const rowMsg = h("div");
+  const regenerate = m => h("button", {class: "btn", disabled: m.pdf.state === "building", onclick: async event => {
+    event.target.disabled = true;
+    try { await api("POST", `/members/${m.id}/pdf`); await loadMembers(); } catch (error) { notify(rowMsg, "err", error.message); event.target.disabled = false; }
+  }}, "إعادة إنشاء PDF");
+  box.replaceChildren(rowMsg, h("table", {class: "cards"},
+    h("thead", {}, h("tr", {}, h("th", {}, all), ...["", "العضو", "الحالة", "PDF", "الإجراءات"].map(t => h("th", {}, t)))),
+    h("tbody", {}, state.members.map(m => h("tr", {"data-id": m.id},
+      h("td", {}, h("input", {type: "checkbox", "aria-label": "تحديد للطباعة : " + m.fullName, disabled: m.pdf.state !== "ready", checked: state.selected.has(m.id),
+        onchange: event => { event.target.checked ? state.selected.add(m.id) : state.selected.delete(m.id); drawCards(); }})),
+      h("td", {}, h("img", {class: "avatar", src: `${API}/members/${m.id}/photo`, alt: ""})),
+      h("td", {class: "name", dir: "auto"}, m.fullName, h("div", {class: "muted small"}, "رقم " + (m.memberNumber || "—") + " · " + m.expiresAt),
+        h("div", {class: "muted small visits"}, visitsText(m.id))),
+      h("td", {}, badge(m.status, L.status[m.status]), " ", badge(m.publication.state, L.pub[m.publication.state])),
+      h("td", {}, badge(m.pdf.state, L.pdf[m.pdf.state])),
+      h("td", {}, h("div", {class: "actions tight"},
+        h("button", {class: "btn", onclick: () => openDetail(m.id)}, "تفاصيل البطاقة"),
+        ...sideButtons(m, "front"), ...sideButtons(m, "back"),
+        regenerate(m))))))));
 }
 
 /* ---------- create / edit ---------- */
@@ -173,6 +299,7 @@ async function openDetail(id) {
   dialog.addEventListener("close", () => { clearTimeout(detailTimer); dialog.remove(); loadMembers().catch(() => {}); });
   document.body.append(dialog);
   dialog.showModal();
+  if (!state.visits) loadVisits().then(() => { const el = dialog.querySelector("#detail-visits"); if (el) el.textContent = visitsText(id); });
   const refresh = async () => {
     const {member} = await api("GET", "/members/" + id);
     if (!dialog.isConnected) return;
@@ -201,7 +328,8 @@ function drawDetail(dialog, m) {
     h("div", {class: "dlg-body"},
       h("div", {class: "row"}, h("img", {class: "thumb", src: `${API}/members/${m.id}/photo?${m.updatedAt}`, alt: ""}),
         h("div", {}, h("div", {dir: "auto"}, m.role), h("div", {class: "muted"}, "رقم " + (m.memberNumber || "—") + " · ينتهي في " + m.expiresAt),
-          h("div", {class: "steps"}, badge(m.status, L.status[m.status]), badge(m.publication.state, L.pub[m.publication.state]), badge(m.pdf.state, L.pdf[m.pdf.state])))),
+          h("div", {class: "steps"}, badge(m.status, L.status[m.status]), badge(m.publication.state, L.pub[m.publication.state]), badge(m.pdf.state, L.pdf[m.pdf.state])),
+          h("div", {class: "muted small visits", id: "detail-visits"}, visitsText(m.id)))),
       m.publication.state === "failed" ? h("div", {class: "notice err", role: "alert"}, "تم حفظ البطاقة لكن النشر فشل : " + m.publication.error) : null,
       ["saving", "publishing"].includes(m.publication.state) ? h("div", {class: "notice warn", role: "status"}, L.pub[m.publication.state] + "… (قد يستغرق التحقق من الرابط العام دقيقة أو دقيقتين)") : null,
       m.pdf.state === "failed" ? h("div", {class: "notice err"}, "PDF : " + m.pdf.error) : null,
@@ -213,6 +341,9 @@ function drawDetail(dialog, m) {
           act("نسخ الرابط", async () => { await navigator.clipboard.writeText(m.url); notify(msg, "ok", "تم نسخ الرابط."); }, "btn", !published),
           download(`${API}/members/${m.id}/qr.png`, "تنزيل رمز QR"),
           download(`${API}/members/${m.id}/card.pdf`, "تنزيل PDF")),
+        h("h2", {}, "وجها البطاقة"),
+        h("p", {class: "muted small"}, "الوجه الخلفي: المنصب ورمز QR نفسه فقط (نفس الرابط الموثّق)، بنفس مقاس الوجه الأمامي."),
+        h("div", {class: "actions"}, ...sideButtons(m, "front"), ...sideButtons(m, "back")),
         msg),
       h("div", {class: "actions"},
         m.publication.state === "failed" ? act("إعادة محاولة النشر", () => api("POST", `/members/${m.id}/publish`), "btn primary") : null,

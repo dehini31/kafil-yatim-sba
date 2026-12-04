@@ -110,4 +110,48 @@ function layoutCard({member, config, publicUrl, photoBuffer, size}) {
     layout: {ready: true, issues, qrMm: f.qr ? qrMm : 0, moduleMm, scale: k, fits: !issues.some(i => i.blocking)}
   };
 }
-module.exports = {layoutCard, MIN_MODULE_MM, ASSOCIATION, OFFICE, GOLD};
+// Reverse side (verso): ONLY the member's role, large, and the same QR (same verified URL) as the front.
+// No name, logo, dates or labels. Same page size and frame as the front, so both sides register when cut.
+function layoutBack({member, publicUrl, size}) {
+  const {w, h} = size;
+  const landscape = w > h;
+  const short = Math.min(w, h), long = Math.max(w, h);
+  const u = Math.min(short / 100, long / 135);
+  const faces = loadFaces();
+  const left = (3.2 + 0.4 + 2.4) * u, top = (3.2 + 0.4 + 3.5) * u;
+  const cw = w - 2 * left, ch = h - 2 * top;
+  const gap = 6 * u;
+  // Larger than the front QR (36 mm at 100 x 135): the back has room, and bigger modules scan more reliably.
+  const qrMm = Math.round((landscape ? Math.min(ch, cw * 0.42) : Math.min(cw, ch * 0.4, 48 * u)) * 10) / 10;
+  const textW = landscape ? cw - qrMm - gap : cw;
+  const role = String(member.role || "").trim();
+  const issues = [];
+  if (!role) issues.push({code: "no-role", blocking: true, message: "المنصب فارغ : لا يمكن إنشاء الوجه الخلفي."});
+
+  // Largest size (max 3 lines) whose block fits next to / above the QR.
+  const room = landscape ? ch : ch - qrMm - gap;
+  const fit = size => { const lines = wrap(faces.bold, role, size, textW); return {lines, size, lh: size * 1.3, h: lines.length * size * 1.3}; };
+  let fontSize = 10 * u, item = fit(fontSize);
+  while ((item.lines.length > 3 || item.h > room) && fontSize > 4 * u) { fontSize *= 0.96; item = fit(fontSize); }
+  if (role && (item.lines.length > 3 || item.h > room + 0.01)) issues.push({code: "overflow", blocking: true, message: "المنصب طويل جداً فلا يتسع في الوجه الخلفي."});
+
+  const boxes = [];
+  if (landscape) {
+    boxes.push({kind: "text", cx: left + textW / 2, y: top + (ch - item.h) / 2, lines: item.lines, size: item.size, lh: item.lh, bold: true, color: WHITE, w: textW});
+    boxes.push({kind: "qr", x: left + cw - qrMm, y: top + (ch - qrMm) / 2, s: qrMm});
+  } else {
+    // Role then QR, spread evenly (same "space-evenly" rule as the front).
+    const edge = Math.max(0, ch - item.h - qrMm) / 3;
+    boxes.push({kind: "text", cx: left + cw / 2, y: top + edge, lines: item.lines, size: item.size, lh: item.lh, bold: true, color: WHITE, w: textW});
+    boxes.push({kind: "qr", x: left + (cw - qrMm) / 2, y: top + 2 * edge + item.h, s: qrMm});
+  }
+  const moduleMm = qrMm / (qr.modules(publicUrl) + 8);
+  if (moduleMm < MIN_MODULE_MM) issues.push({code: "qr-small", blocking: true, message: `رمز QR صغير جداً فلا يُقرأ بشكل موثوق (الوحدة < ${MIN_MODULE_MM} ملم).`});
+
+  return {
+    side: "back", title: "بطاقة عضو · الوجه الخلفي", w, h, u, k: 1, landscape, boxes, issues, faces, photoBuffer: null, publicUrl,
+    frame: {x: 3.2 * u, y: 3.2 * u, w: w - 6.4 * u, h: h - 6.4 * u, r: 5 * u, bw: 0.4 * u},
+    layout: {ready: true, issues, qrMm, moduleMm, roleSize: item.size, roleLines: item.lines.length, scale: 1, fits: !issues.some(i => i.blocking)}
+  };
+}
+module.exports = {layoutCard, layoutBack, MIN_MODULE_MM, ASSOCIATION, OFFICE, GOLD};

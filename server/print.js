@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {root} = require("./config");
 const qr = require("./qr");
-const {layoutCard, MIN_MODULE_MM, GOLD} = require("./card");
+const {layoutCard, layoutBack, MIN_MODULE_MM, GOLD} = require("./card");
 
 const FIELD_KEYS = ["logo", "association", "office", "photo", "name", "role", "expiry", "number", "qr"];
 const MIN_MM = 40, MAX_MM = 300;
@@ -50,6 +50,10 @@ const n = v => Math.round(v * 1000) / 1000;
 function makeModel({member, config, publicUrl, photoBuffer}) {
   return layoutCard({member, config, publicUrl, photoBuffer, size: pageSize(config)});
 }
+// Back side: same page size as the front configuration, role + QR only (field selection does not apply).
+function makeBackModel({member, config, publicUrl}) {
+  return layoutBack({member, publicUrl, size: pageSize(config)});
+}
 
 // Self-contained, script-free HTML drawn from the same model as the PDF (also used for browser printing).
 function buildHtml(model) {
@@ -88,4 +92,4 @@ body{font-family:Tajawal,Arial,sans-serif;overflow:hidden}
 </style></head><body><div class="card" id="card"><div class="frame"></div>${parts.join("")}</div></body></html>`;
 }
 
-module.exports = {buildHtml, makeModel, normalizeConfig, pageSize, FIELD_KEYS, MIN_MODULE_MM};
+module.exports = {buildHtml, makeModel, makeBackModel, normalizeConfig, pageSize, FIELD_KEYS, MIN_MODULE_MM};
