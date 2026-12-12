@@ -192,8 +192,12 @@ test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => 
   const captured = {};
   const original = app.service.pdf.renderSheets;
   app.service.pdf.renderSheets = async (pages, ...rest) => { captured.pages = pages; return original(pages, ...rest); };
-  const r = await api.call("POST", "/api/print-sheet", {layout: "a5-2up", side: "both", memberIds: [A.id, B.id]}, {raw: true});
-  app.service.pdf.renderSheets = original;
+  let r;
+  try {
+    r = await api.call("POST", "/api/print-sheet", {layout: "a5-2up", side: "both", memberIds: [A.id, B.id]}, {raw: true});
+  } finally {
+    app.service.pdf.renderSheets = original; // never leave the wrapper installed for later tests
+  }
   assert.equal(r.status, 200);
   const pdf = Buffer.from(await r.arrayBuffer());
   assert.deepEqual(pageInfo(pdf, "a5"), {pages: 2, sizes: [[210, 148], [210, 148]]});
@@ -210,8 +214,14 @@ test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => 
   assert.equal(backs[1].model.boxes.find(b => b.kind === "text").lines.join(" "), "أمين المال");
   assert.equal(backs[1].x, s0.x, "B's back on the left");
   assert.equal(decodeAt(back, {x: s0.x, y: s0.y, w: 100, h: 145}), null, "no QR on the back");
-  // the logo is drawn: white disc at the logo centre of each back
-  for (const c of backs) { const logo = c.model.boxes.find(b => b.kind === "logo"); const [r, g, b] = px(back, Math.round((c.x + logo.x + logo.d / 2) * PXMM), Math.round((c.y + logo.y + logo.d / 2) * PXMM)); assert.ok(r > 200 || g > 100, "logo present"); }
+  // the logo is drawn: its white disc is white inside, green card colour just outside the disc
+  const white = ([r, g, b]) => r > 235 && g > 235 && b > 235;
+  for (const c of backs) {
+    const logo = c.model.boxes.find(b => b.kind === "logo");
+    const at = f => px(back, Math.round((c.x + logo.x + logo.d / 2 + f * logo.d) * PXMM), Math.round((c.y + logo.y + logo.d / 2 + f * logo.d) * PXMM));
+    assert.ok(white(at(-0.3)), "inside the disc (near its edge) is white");
+    assert.ok(!white(at(-0.49)), "outside the disc is not white");
+  }
   // back-only and the stored default stay available
   const only = Buffer.from(await (await get(`/api/members/${A.id}/sheet.pdf?layout=a5-2up&side=back&copies=2`)).arrayBuffer());
   assert.equal(pageInfo(only, "a5back").pages, 1);

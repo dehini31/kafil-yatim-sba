@@ -64,6 +64,17 @@ for (const [label, viewport] of [["mobile", {width: 360, height: 740}], ["deskto
     await dialog.locator("select[name=side]").selectOption("both");
     const [sheet] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click()]);
     assert.match(sheet.suggestedFilename(), /-a4-4up-both\.pdf$/);
+    // out-of-range copies are refused in the form itself, before any request
+    let requested = false;
+    page.on("request", request => { if (request.url().includes("sheet.pdf")) requested = true; });
+    await dialog.locator("input[name=copies]").fill("0");
+    await dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click();
+    await dialog.getByText("عدد النسخ : رقم صحيح بين 1 و400.").waitFor();
+    await dialog.locator("input[name=copies]").fill("401");
+    await dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click();
+    await dialog.getByText("عدد النسخ : رقم صحيح بين 1 و400.").waitFor();
+    assert.equal(requested, false, "no request sent for invalid copies");
+    await dialog.locator("input[name=copies]").fill("");
     // preview switches to the back side: logo + role only (no QR, no validity line)
     await dialog.locator("select[aria-label='الوجه المعروض في المعاينة']").selectOption("back");
     await page.waitForFunction(() => {

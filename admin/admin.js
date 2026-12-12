@@ -298,7 +298,11 @@ function printPanel(dialog, m) {
     try {
       const layout = layoutSelect.value, side = sideOut.value; // the values sent, not whatever the selects show later
       const query = new URLSearchParams({layout, side});
-      if (copies.value) query.set("copies", copies.value);
+      if (copies.value !== "") {
+        const n = Number(copies.value);
+        if (!Number.isInteger(n) || n < 1 || n > 400) throw new Error("عدد النسخ : رقم صحيح بين 1 و400.");
+        query.set("copies", String(n));
+      }
       const response = await fetch(`${API}/members/${m.id}/sheet.pdf?${query}`, {credentials: "same-origin", headers: {"x-requested-with": "kafil-admin"}});
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "خطأ " + response.status);
       const url = URL.createObjectURL(await response.blob());
