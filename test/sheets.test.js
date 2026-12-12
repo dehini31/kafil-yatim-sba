@@ -354,6 +354,26 @@ test("sheet download uses the print settings sent with the request (unsaved form
   assert.equal((await api.call("POST", "/api/print-sheet", {layout: "card", memberIds: [A.id, B.id], config: {widthMm: 90, heightMm: 130}})).status, 422);
 });
 
+test("batch with mixed per-card sizes prints at the default size instead of failing", async () => {
+  await api.call("PUT", `/api/members/${B.id}/print`, {config: {widthMm: 100, heightMm: 135}}); // B keeps an old per-card size
+  try {
+    const r = await api.call("POST", "/api/print-sheet", {layout: "a4-4up", side: "both", memberIds: [A.id, B.id]}, {raw: true});
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x-sheet-unified"), "1", "the caller is told sizes were unified");
+    const pdf = Buffer.from(await r.arrayBuffer());
+    assert.deepEqual(pageInfo(pdf, "mixed"), {pages: 2, sizes: [[210, 297], [210, 297]]});
+    const png = await raster(pdf, "mixed");
+    const [s0, s1] = sheets.planSheet("a4-4up").slots;
+    for (const s of [s0, s1]) { const box = greenBox(png, {x: s.x - 1, y: s.y - 1, w: 102, h: 147}); near(box.h, 145, 0.5, "default card height"); }
+    assert.equal(decodeAt(png, {x: s1.x, y: s1.y, w: 100, h: 145}), B.url, "B is printed too");
+    // uniform selections are not flagged
+    const same = await api.call("POST", "/api/print-sheet", {layout: "a4-4up", side: "front", memberIds: [A.id]}, {raw: true});
+    assert.equal(same.headers.get("x-sheet-unified"), "0");
+  } finally {
+    await api.call("PUT", `/api/members/${B.id}/print`, {config: null});
+  }
+});
+
 test("preview can show the back side", async () => {
   const pv = await api.call("POST", "/api/print-preview", {memberId: A.id, side: "back"});
   assert.equal(pv.status, 200);

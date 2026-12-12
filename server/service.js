@@ -269,9 +269,17 @@ class Service {
     for (const m of members) if (!m.verifiedUrl) throw fail(409, "يجب نشر البطاقة أولاً : " + m.fullName);
     if (override != null && members.length !== 1) throw fail(422, "الإعداد المخصص يخص عضواً واحداً.");
     // `config` = the print settings currently shown in the form (not necessarily saved yet), same as the preview.
-    const configs = members.map(m => override != null ? print.normalizeConfig(override, this.db.settings.printDefaults) : this.printConfig(m));
-    const sizes = configs.map(c => print.pageSize(c));
-    if (sizes.some(z => z.w !== sizes[0].w || z.h !== sizes[0].h)) throw fail(422, "مقاسات الطباعة مختلفة بين الأعضاء المختارين.");
+    let configs = members.map(m => override != null ? print.normalizeConfig(override, this.db.settings.printDefaults) : this.printConfig(m));
+    let sizes = configs.map(c => print.pageSize(c));
+    // A grid needs one card size. Cards that carry their own size (saved per card) would block a batch, so a mixed
+    // selection is printed at the default card size instead (each card keeps its own printed fields); the caller is told.
+    let unified = false;
+    if (sizes.some(z => z.w !== sizes[0].w || z.h !== sizes[0].h)) {
+      const standard = print.normalizeConfig(null, this.db.settings.printDefaults);
+      configs = configs.map(c => ({...c, widthMm: standard.widthMm, heightMm: standard.heightMm, orientation: standard.orientation}));
+      sizes = configs.map(c => print.pageSize(c));
+      unified = true;
+    }
     const plan = sheets.planSheet(layout, {w: sizes[0].w, h: sizes[0].h});
     let count = copies == null || copies === "" ? (members.length === 1 ? plan.perSheet : 1) : Number(copies);
     if (!Number.isInteger(count) || count < 1 || count > sheets.MAX_CARDS_PER_REQUEST) throw fail(422, "عدد النسخ غير صالح.");
@@ -298,7 +306,7 @@ class Service {
     const pdf = await this.pdf.renderSheets(pages, sheets.MARKS);
     this.store.audit(actor, "print.sheet", {layout, side, cards: cards.length});
     this.store.save();
-    return {pdf, info: {layout, side, pages: pages.length, pageMm: plan.page, cardMm: plan.card, perSheet: plan.perSheet, cards: cards.length, markLengthMm: plan.markLength}};
+    return {pdf, info: {unified, layout, side, pages: pages.length, pageMm: plan.page, cardMm: plan.card, perSheet: plan.perSheet, cards: cards.length, markLengthMm: plan.markLength}};
   }
   // Back side as a single-card PDF, generated on demand (never stored): logo + role. Same size as the stored front.
   async backPdf(m) {
