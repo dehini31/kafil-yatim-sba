@@ -29,6 +29,20 @@ class Service {
     }
     store.save();
     if (store.migrated) this.publishAll(); // new default contacts reach every public page
+    if (store.printSizeChanged) this.rebuildStalePdfs(); // stored PDFs must not keep the old card size
+  }
+  // After the default card size changed, regenerate every ready PDF that follows the defaults (cards with their own size are left alone).
+  rebuildStalePdfs() {
+    const jobs = [];
+    for (const m of this.db.members) {
+      if (m.pdf.state !== "ready" || m.print || !m.verifiedUrl) continue;
+      const current = JSON.stringify(this.printConfig(m)), stored = JSON.stringify(m.pdf.config);
+      if (current === stored) continue;
+      m.pdf = {state: "building"};
+      jobs.push(m.id);
+    }
+    this.store.save();
+    this.staleRebuild = Promise.all(jobs.map(id => this.regeneratePdf(id).catch(error => console.error("rebuild", error))));
   }
 
   enqueue(task) {

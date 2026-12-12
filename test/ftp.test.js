@@ -9,9 +9,12 @@ const {FtpPublisher} = require("../server/publisher/ftp");
 
 test("ftp publisher mirrors the site incrementally to a web host", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-ftp-"));
+  const dirBad = fs.mkdtempSync(path.join(os.tmpdir(), "k2-"));
+  let server;
+  try {
   const remoteRoot = path.join(dir, "remote");
   fs.mkdirSync(path.join(remoteRoot, "public_html"), {recursive: true});
-  const server = new FtpSrv({url: "ftp://127.0.0.1:2121", anonymous: false, pasv_url: "127.0.0.1", pasv_min: 2200, pasv_max: 2250});
+  server = new FtpSrv({url: "ftp://127.0.0.1:2121", anonymous: false, pasv_url: "127.0.0.1", pasv_min: 2200, pasv_max: 2250});
   server.on("login", ({username, password}, resolve, reject) => username === "u" && password === "p" ? resolve({root: remoteRoot}) : reject(new Error("bad login")));
   await server.listen();
   const config = {siteDir: path.join(dir, "site"), dataDir: dir, ftp: {host: "127.0.0.1", port: 2121, user: "u", password: "p", secure: false, remoteDir: "/public_html/kafil"}};
@@ -26,7 +29,11 @@ test("ftp publisher mirrors the site incrementally to a web host", async () => {
   assert.equal(fs.readFileSync(remote("data/members.json"), "utf8"), "[1]\n");
   assert.ok(!fs.existsSync(remote("assets/members/abc.jpg")));
   // wrong password -> clear failure
-  const bad = new FtpPublisher({...config, ftp: {...config.ftp, password: "x"}, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "k2-"))});
+  const bad = new FtpPublisher({...config, ftp: {...config.ftp, password: "x"}, dataDir: dirBad});
   await assert.rejects(bad.publish({files: {"a.txt": "a"}}), /تعذّر الإرسال عبر FTP/);
-  await server.close();
+  } finally {
+    if (server) await server.close();
+    fs.rmSync(dir, {recursive: true, force: true});
+    fs.rmSync(dirBad, {recursive: true, force: true});
+  }
 });

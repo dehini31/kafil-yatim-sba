@@ -303,8 +303,11 @@ test("sheet API validation and authorisation", async () => {
   assert.equal((await anon.call("POST", "/api/print-sheet", {layout: "single", memberIds: [A.id]})).status, 401);
   // a card too wide for the sheet is refused, not clipped
   await api.call("PUT", `/api/members/${B.id}/print`, {config: {widthMm: 120, heightMm: 145}});
-  assert.equal((await api.call("POST", "/api/print-sheet", {layout: "a5-2up", memberIds: [B.id]})).status, 422);
-  await api.call("PUT", `/api/members/${B.id}/print`, {config: null});
+  try {
+    assert.equal((await api.call("POST", "/api/print-sheet", {layout: "a5-2up", memberIds: [B.id]})).status, 422);
+  } finally {
+    await api.call("PUT", `/api/members/${B.id}/print`, {config: null}); // always restore B's settings
+  }
 });
 
 test("sheet download uses the print settings sent with the request (unsaved form values)", async () => {

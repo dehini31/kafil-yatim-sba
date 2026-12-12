@@ -45,7 +45,7 @@ class Store {
     if ((s.printVersion || 1) < 2) s.printDefaults = {...(s.printDefaults || d.printDefaults), fields: {...d.printDefaults.fields}};
     // v3: standard card becomes 100 x 145 mm (only when the saved default was still the old 100 x 135).
     if (s.printVersion !== d.printVersion) {
-      if (s.printDefaults && s.printDefaults.widthMm === 100 && s.printDefaults.heightMm === 135) s.printDefaults.heightMm = CARD.heightMm;
+      if (s.printDefaults && s.printDefaults.widthMm === 100 && s.printDefaults.heightMm === 135) { s.printDefaults.heightMm = CARD.heightMm; this.printSizeChanged = true; }
       s.printVersion = d.printVersion;
       changed = true;
     }
