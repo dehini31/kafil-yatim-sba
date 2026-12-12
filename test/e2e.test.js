@@ -2,11 +2,13 @@
 const {test, before, after} = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const {execFileSync} = require("node:child_process");
 const {PNG} = require("pngjs");
 const jsQR = require("jsqr");
 const {startApp, client, photoDataUrl, waitFor} = require("./helpers");
+const {Store} = require("../server/store");
 
 let app, api, photo;
 const created = {};
@@ -340,8 +342,6 @@ test("PDF works with a tiny photo (small Buffers are views on a shared pool)", a
 
 
 test("older databases get the new default contacts once, then keep admin edits", async () => {
-  const {Store} = require("../server/store");
-  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-mig-"));
   try {
     fs.writeFileSync(path.join(dir, "db.json"), JSON.stringify({settings: {contacts: {phone: "+213 1", whatsapp: "", facebook: "", instagram: "", email: "", maps: "", address: "", hours: "", nationalWebsite: "https://kafilyatim.dz/"},
@@ -363,8 +363,6 @@ test("older databases get the new default contacts once, then keep admin edits",
 });
 
 test("print size migration: the old 100 x 135 default becomes 100 x 145 once; later choices are kept", async () => {
-  const {Store} = require("../server/store");
-  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-size-"));
   try {
     const old = {settings: {printVersion: 2, printDefaults: {widthMm: 100, heightMm: 135, orientation: "portrait", fields: {logo: true, association: true, office: true, photo: false, name: false, role: true, expiry: true, number: false, qr: true}}}};
@@ -385,7 +383,6 @@ test("print size migration: the old 100 x 135 default becomes 100 x 145 once; la
 });
 
 test("after the default size migration, stored PDFs that follow the defaults are regenerated at the new size", async () => {
-  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-rebuild-"));
   const dirs = {dataDir: path.join(dir, "data"), siteDir: path.join(dir, "site")};
   try {

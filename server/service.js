@@ -261,7 +261,7 @@ class Service {
   // Print sheets: layout = card | single | a4-4up | a5-2up, side = front | back | both.
   // One member => copies fill the sheet; several members => one card each (extra slots stay empty).
   async sheetPdf({memberIds, layout = "single", side = "front", copies, config: override}, actor) {
-    if (!sheets.LAYOUTS[layout]) throw fail(422, "نمط الطباعة غير معروف.");
+    if (typeof layout !== "string" || !Object.hasOwn(sheets.LAYOUTS, layout)) throw fail(422, "نمط الطباعة غير معروف.");
     if (!sheets.SIDES.includes(side)) throw fail(422, "الوجه غير صالح.");
     const ids = [...new Set(Array.isArray(memberIds) ? memberIds : [])];
     if (!ids.length || ids.length > 200) throw fail(422, "اختر عضواً واحداً على الأقل.");

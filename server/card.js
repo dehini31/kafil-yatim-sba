@@ -31,34 +31,33 @@ function layoutCard({member, config, publicUrl, photoBuffer, size}) {
   const showRole = !!(f.role && member.role);
   const issues = [];
 
-  const text = textBlock;
 
   function build(k) {
     const regular = faces.regular, bold = faces.bold;
     const groups = [];
     const head = [], who = [], tail = [];
     if (f.logo) head.push({kind: "logo", d: 19 * k * u, h: 19 * k * u});
-    if (f.association) head.push(text(bold, ASSOCIATION, 4.9 * k * u, 1.3, WHITE, true, mainW));
-    if (f.office) head.push(text(regular, OFFICE, 4 * k * u, 1.3, GOLD, false, mainW));
+    if (f.association) head.push(textBlock(bold, ASSOCIATION, 4.9 * k * u, 1.3, WHITE, true, mainW));
+    if (f.office) head.push(textBlock(regular, OFFICE, 4 * k * u, 1.3, GOLD, false, mainW));
     if (f.photo) who.push({kind: "photo", d: 24 * k * u, h: 24 * k * u});
     let nameWrapped = false;
     if (f.name) {
       let size = 6.4 * k * u;
       const min = size * 0.55;
-      let item = text(bold, member.fullName, size, 1.25, WHITE, true, mainW);
-      while (item.lines.length > 2 && size > min) { size *= 0.96; item = text(bold, member.fullName, size, 1.25, WHITE, true, mainW); }
+      let item = textBlock(bold, member.fullName, size, 1.25, WHITE, true, mainW);
+      while (item.lines.length > 2 && size > min) { size *= 0.96; item = textBlock(bold, member.fullName, size, 1.25, WHITE, true, mainW); }
       nameWrapped = item.lines.length > 3;
       who.push(item);
     }
     if (showRole) tail.push(f.name
-      ? text(bold, member.role, 4.6 * k * u, 1.3, LIGHT_GOLD, true, mainW)
-      : text(bold, member.role, 7.4 * k * u, 1.3, WHITE, true, mainW));
+      ? textBlock(bold, member.role, 4.6 * k * u, 1.3, LIGHT_GOLD, true, mainW)
+      : textBlock(bold, member.role, 7.4 * k * u, 1.3, WHITE, true, mainW));
     if ((showRole || f.expiry) && (f.expiry || f.number)) tail.push({kind: "rule", w: 14 * u, h: 0.35 * u});
     if (f.expiry) tail.push({
       kind: "stack", gap: 0,
-      items: [text(regular, "صالحة إلى", 3.4 * k * u, 1.5, SOFT, false, mainW), text(bold, dmy(member.expiresAt), 6.2 * k * u, 1.3, WHITE, true, mainW)]
+      items: [textBlock(regular, "صالحة إلى", 3.4 * k * u, 1.5, SOFT, false, mainW), textBlock(bold, dmy(member.expiresAt), 6.2 * k * u, 1.3, WHITE, true, mainW)]
     });
-    if (f.number && member.memberNumber) tail.push(text(regular, "رقم العضوية : " + member.memberNumber, 3.3 * k * u, 1.5, SOFT, false, mainW));
+    if (f.number && member.memberNumber) tail.push(textBlock(regular, "رقم العضوية : " + member.memberNumber, 3.3 * k * u, 1.5, SOFT, false, mainW));
     const packs = [["head", head], ["who", who]];
     if (!landscape && f.qr) packs.push(["qr", [{kind: "qr", s: qrMm, h: qrMm}]]);
     packs.push(["tail", tail]);

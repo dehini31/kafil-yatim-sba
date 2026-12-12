@@ -245,7 +245,6 @@ test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => 
 });
 
 test("renderSheets: different photos stay different, photos are embedded only when drawn", async () => {
-  const sharp = require("sharp");
   const pdfModule = require("../server/pdf");
   const jpg = color => sharp({create: {width: 300, height: 300, channels: 3, background: color}}).jpeg().toBuffer();
   const [red, blue] = [await jpg("#cc2222"), await jpg("#2222cc")];
@@ -286,6 +285,19 @@ test("back-only sheets do not touch photos or build front models", async () => {
   } finally {
     app.service.photoBuffer = original;
   }
+});
+
+test("layout names are matched as own keys: prototype names are refused, not looped on", async () => {
+  for (const bad of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+    assert.throws(() => sheets.planSheet(bad), /غير معروف/, bad);
+    const started = Date.now();
+    const r = await get(`/api/members/${A.id}/sheet.pdf?layout=${bad}&side=front`);
+    assert.equal(r.status, 422, bad);
+    const post = await api.call("POST", "/api/print-sheet", {layout: bad, memberIds: [A.id]});
+    assert.equal(post.status, 422, bad);
+    assert.ok(Date.now() - started < 2000, "answered immediately");
+  }
+  assert.equal(sheets.planSheet("a4-4up").perSheet, 4, "real layouts still work");
 });
 
 test("sheet API validation and authorisation", async () => {

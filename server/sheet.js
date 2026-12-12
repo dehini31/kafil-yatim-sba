@@ -37,7 +37,8 @@ function pageOf(layout, card) {
 
 // Positions of every card slot on one sheet, plus crop marks. `card` = {w, h} in mm.
 function planSheet(layoutName, card = {w: CARD.widthMm, h: CARD.heightMm}) {
-  const layout = LAYOUTS[layoutName];
+  // own keys only: "constructor", "__proto__"... must not resolve to inherited Object.prototype members
+  const layout = typeof layoutName === "string" && Object.hasOwn(LAYOUTS, layoutName) ? LAYOUTS[layoutName] : null;
   if (!layout) throw fail("نمط الطباعة غير معروف.");
   const page = pageOf(layout, card);
   const gridW = layout.cols * card.w + (layout.cols - 1) * layout.gutterMm;
@@ -75,6 +76,7 @@ function planSheet(layoutName, card = {w: CARD.widthMm, h: CARD.heightMm}) {
       }
     }
   }
+  if (!slots.length) throw fail("نمط الطباعة غير صالح."); // a sheet must hold at least one card (guards every page loop)
   return {name: layoutName, page, card, cols: layout.cols, rows: layout.rows, slots, marks, markLength, perSheet: slots.length};
 }
 
