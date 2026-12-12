@@ -95,4 +95,7 @@ body{font-family:Tajawal,Arial,sans-serif;overflow:hidden}
 </style></head><body><div class="card" id="card"><div class="frame"></div>${parts.join("")}</div></body></html>`;
 }
 
-module.exports = {buildHtml, makeModel, normalizeConfig, pageSize, FIELD_KEYS, MIN_MODULE_MM};
+// Back side with the same page size as the front configuration (kept as a named helper for callers of the older API).
+function makeBackModel({member, config, publicUrl}) { return makeModel({member, config, publicUrl, side: "back"}); }
+
+module.exports = {buildHtml, makeModel, makeBackModel, normalizeConfig, pageSize, FIELD_KEYS, MIN_MODULE_MM};

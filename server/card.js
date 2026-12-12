@@ -175,7 +175,7 @@ function layoutBack({member, config, publicUrl, size}) {
     boxes.push({kind: "logo", x: lx - d / 2, y: ly - d / 2, d});
   }
   return {
-    w, h, u, k, landscape, boxes, issues, faces, publicUrl, side: "back",
+    w, h, u, k, landscape, boxes, issues, faces, publicUrl, side: "back", title: "بطاقة عضو · الوجه الخلفي",
     frame: {x: 3.2 * u, y: 3.2 * u, w: w - 6.4 * u, h: h - 6.4 * u, r: 5 * u, bw: 0.4 * u},
     layout: {ready: true, issues, qrMm: 0, moduleMm: 0, scale: k, fits: !issues.some(i => i.blocking)}
   };

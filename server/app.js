@@ -8,6 +8,8 @@ const auth = require("./auth");
 const {Service} = require("./service");
 const pdf = require("./pdf");
 const qr = require("./qr");
+const sheets = require("./sheet");
+const {Visits} = require("./visits");
 
 const MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json", ".jpg": "image/jpeg", ".png": "image/png", ".ttf": "font/ttf", ".txt": "text/plain", ".svg": "image/svg+xml"};
@@ -26,6 +28,9 @@ function createApp(options = {}) {
       : config.publisher === "ftp" ? new FtpPublisher(config) : new LocalPublisher(config);
   }
   const service = new Service({config, store, publisher, pdf: options.pdf || pdf, fetchImpl: options.fetchImpl});
+  // Page views can only be measured when this server serves the public site; GitHub/FTP static hosting is never counted.
+  const visits = config.publisher === "local" ? new Visits(config.dataDir) : null;
+  const MEMBER_PAGE = /^\/members\/([a-z0-9]{8})\/(?:index\.html)?$/;
 
   const send = (res, status, body, headers = {}) => {
     res.writeHead(status, {"x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store", ...headers});
@@ -81,9 +86,22 @@ function createApp(options = {}) {
     if (route === "/members" && method === "GET") return json(res, 200, {members: service.list({q: url.searchParams.get("q"), status: url.searchParams.get("status")})});
     if (route === "/members" && method === "POST") return json(res, 202, {member: await service.create(await body(req), actor)});
     if (route === "/print-preview" && method === "POST") return json(res, 200, await service.preview(await body(req)));
+    // GET: the available print modes (labels come from server/sheet.js, the single source of truth).
+    if (route === "/print-sheet" && method === "GET") {
+      return json(res, 200, {layouts: Object.entries(sheets.LAYOUTS).map(([id, l]) => ({id, label: l.label, perPage: l.cols * l.rows})),
+        sides: sheets.SIDES, maxMembers: 200, maxCards: sheets.MAX_CARDS_PER_REQUEST, card: {w: sheets.CARD.widthMm, h: sheets.CARD.heightMm}});
+    }
+    // POST (CSRF-guarded): {layout, side, memberIds, copies?, config?} -> the PDF itself, nothing is stored server-side.
     if (route === "/print-sheet" && method === "POST") {
       const {pdf, info} = await service.sheetPdf(await body(req), actor);
       return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="sheet-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages)});
+    }
+    // Read-only public page view counts (never QR scans). Only measurable when this server serves the public pages.
+    if (route === "/visits" && method === "GET") {
+      if (!visits) return json(res, 200, {available: false, reason: "static"});
+      const counts = {};
+      for (const x of service.db.members) { const c = visits.get(x.slug); if (c) counts[x.id] = c.views; }
+      return json(res, 200, {available: true, mode: "local", since: visits.since, dedupe: "hour", counts});
     }
     if ((m = /^\/print-preview\/([0-9a-f-]{36})$/.exec(route)) && method === "GET") {
       const entry = service.previews.get(m[1]);
@@ -120,8 +138,15 @@ function createApp(options = {}) {
         return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="${member.slug}-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages)});
       }
       if (action === "card.pdf" && method === "GET") {
+        // ?side=back -> reverse side (role + same QR), generated on demand; ?inline=1 -> open in the browser (preview).
+        const side = url.searchParams.get("side") || "front";
+        if (!["front", "back"].includes(side)) return json(res, 422, {error: "وجه البطاقة غير صالح."});
+        const disposition = url.searchParams.get("inline") === "1" ? "inline" : "attachment";
+        if (side === "back") {
+          return send(res, 200, await service.backPdf(member), {"content-type": "application/pdf", "content-disposition": `${disposition}; filename="${member.slug}-back.pdf"`});
+        }
         if (member.pdf?.state !== "ready" || !fs.existsSync(service.pdfFile(member))) return json(res, 409, {error: "ملف PDF غير متاح."});
-        return send(res, 200, fs.readFileSync(service.pdfFile(member)), {"content-type": "application/pdf", "content-disposition": `attachment; filename="${member.slug}.pdf"`});
+        return send(res, 200, fs.readFileSync(service.pdfFile(member)), {"content-type": "application/pdf", "content-disposition": `${disposition}; filename="${member.slug}.pdf"`});
       }
     }
     return json(res, 404, {error: "مسار غير معروف."});
@@ -156,6 +181,11 @@ function createApp(options = {}) {
       // Self-hosted publisher: this server also serves the public site (cards, registry, assets).
       if (config.publisher === "local") {
         const isAsset = url.pathname.startsWith("/assets/");
+        const page = req.method === "GET" && MEMBER_PAGE.exec(url.pathname);
+        // Count server-side (no cookie/script), only real member pages, never the admins' own visits.
+        if (page && service.db.members.some(x => x.slug === page[1]) && !auth.sessionAdmin(store, req)) {
+          visits.record(page[1], {ip: clientIp(req), userAgent: String(req.headers["user-agent"] || "")});
+        }
         return serveFile(res, config.siteDir, url.pathname.slice(1), {"cache-control": isAsset ? "public, max-age=3600" : "no-cache"});
       }
       if (url.pathname.startsWith("/assets/")) return serveFile(res, path.join(root, "assets"), url.pathname.slice(8));
@@ -167,6 +197,6 @@ function createApp(options = {}) {
       json(res, status, {error: status === 500 ? "خطأ داخلي." : error.message});
     }
   });
-  return {server, service, store, config, async close() { await new Promise(r => server.close(r)); await pdf.close(); }};
+  return {server, service, store, config, visits, async close() { await new Promise(r => server.close(r)); visits?.flush(); await pdf.close(); }};
 }
 module.exports = {createApp};

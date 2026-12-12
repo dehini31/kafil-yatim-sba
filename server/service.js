@@ -292,15 +292,21 @@ class Service {
     for (let start = 0; start < cards.length; start += plan.perSheet) {
       const chunk = cards.slice(start, start + plan.perSheet);
       if (side !== "back") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => ({model: models[mi].front, x: plan.slots[slot].x, y: plan.slots[slot].y}))});
-      if (side !== "front") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => {
-        const target = sheets.backSlot(plan, slot);
-        return {model: models[mi].back, x: target.x, y: target.y};
-      })});
+      // back page: every back at the mirrored position, with its own crop marks
+      if (side !== "front") pages.push({pageMm: plan.page, marks: plan.backMarks, cards: chunk.map((mi, slot) => ({model: models[mi].back, x: plan.backSlots[slot].x, y: plan.backSlots[slot].y}))});
     }
     const pdf = await this.pdf.renderSheets(pages, sheets.MARKS);
     this.store.audit(actor, "print.sheet", {layout, side, cards: cards.length});
     this.store.save();
     return {pdf, info: {layout, side, pages: pages.length, pageMm: plan.page, cardMm: plan.card, perSheet: plan.perSheet, cards: cards.length, markLengthMm: plan.markLength}};
+  }
+  // Back side as a single-card PDF, generated on demand (never stored): logo + role. Same size as the stored front.
+  async backPdf(m) {
+    if (!m.verifiedUrl) throw fail(409, "يجب نشر البطاقة أولاً.");
+    const config = m.pdf?.state === "ready" && m.pdf.config ? print.normalizeConfig(m.pdf.config, this.db.settings.printDefaults) : this.printConfig(m);
+    const model = print.makeModel({member: m, config, publicUrl: m.verifiedUrl, side: "back"});
+    if (!model.layout.fits) throw fail(409, "لم يُنشأ الوجه الخلفي : " + model.layout.issues.filter(i => i.blocking).map(i => i.message).join(" "));
+    return (await this.pdf.render(model)).pdf;
   }
   regeneratePdf(id, actor) { return this.enqueue(() => this.buildPdf(this.find(id), actor)); }
   async setPrint(id, config, actor) {

@@ -119,7 +119,13 @@ test("planSheet geometry: slots, gutters, margins and crop marks", () => {
   assert.throws(() => sheets.planSheet("a5-2up", {w: 120, h: 145}), /لا يتسع/);
   assert.throws(() => sheets.planSheet("nope"), /غير معروف/);
   // back side mirrors columns for duplex printing
-  assert.deepEqual([0, 1].map(i => sheets.backSlot(two, i).col), [1, 0]);
+  assert.deepEqual(two.backSlots.map(b => b.x), [106.5, 3.5], "a5-2up: the two backs swap sides");
+  // single card top-left: after the flip its back is top-right (mirrored across the page width, not within the grid)
+  assert.equal(single.backSlots[0].x, 100);
+  assert.equal(single.backSlots[0].y, single.slots[0].y);
+  // back crop marks surround the BACK card, and still never enter a card
+  const bm = single.backMarks, back = single.backSlots[0];
+  assert.ok(bm.length === 8 && bm.every(m => Math.min(m.x1, m.x2) >= back.x - sheets.MARKS.offsetMm - single.markLength - 1e-6 && Math.max(m.x1, m.x2) <= back.x + single.card.w + sheets.MARKS.offsetMm + single.markLength + 1e-6));
 });
 
 test("back side model: only the logo and the role title (plus decoration), no QR", () => {
@@ -179,6 +185,18 @@ test("single: one card top-left with crop marks, QR scans", async () => {
     assert.ok(dark(png, x, y + dy * L), `vertical tick at ${x},${y}`);
   }
   assert.ok(!dark(png, 150, 150), "nothing else on the sheet");
+});
+
+test("single, both sides: the back is drawn top-right (behind the front after a flip), with its own crop marks", async () => {
+  const r = await api.call("POST", "/api/print-sheet", {layout: "single", side: "both", memberIds: [A.id], copies: 1}, {raw: true});
+  const pdf = Buffer.from(await r.arrayBuffer());
+  assert.equal(pageInfo(pdf, "singleboth").pages, 2);
+  const front = await raster(pdf, "singleboth", 1), back = await raster(pdf, "singleboth", 2);
+  const f = greenBox(front, {x: 0, y: 0, w: 210, h: 297}), b = greenBox(back, {x: 0, y: 0, w: 210, h: 297});
+  near(f.x, 10, 0.4, "front x"); near(b.x, 100, 0.4, "back x"); near(b.y, 10, 0.4, "back y"); near(b.w, 100, 0.5, "back w");
+  assert.ok(dark(back, 100 - 0.5 - 1, 10), "tick left of the back's top-left corner");
+  assert.ok(dark(back, 200 + 0.5 + 1, 10), "tick right of the back's top-right corner");
+  assert.ok(!dark(back, 10 - 0.5 - 1, 10), "no mark where the front card was");
 });
 
 test("a4-4up: 2 x 2 cards on A4 with gutters and crop marks", async () => {

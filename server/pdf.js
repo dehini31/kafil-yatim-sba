@@ -127,6 +127,7 @@ function newDocument() {
 // One card on a page of exactly the card's size (the stored PDF).
 async function render(model) {
   const doc = await newDocument();
+  if (model.title) doc.setTitle(model.title);
   const ctx = await createContext(doc, model.faces);
   const page = doc.addPage([model.w * PT, model.h * PT]);
   await drawCard(page, ctx, model);

@@ -18,10 +18,10 @@ const MAX_CARDS_PER_REQUEST = 400;
 
 // Print modes. `card` = page is the card itself (the stored PDF, unchanged behaviour).
 const LAYOUTS = {
-  card: {page: null, orientation: "portrait", cols: 1, rows: 1, marginMm: 0, gutterMm: 0, anchor: "top-left", marks: false},
-  single: {page: "A4", orientation: "portrait", cols: 1, rows: 1, marginMm: 10, gutterMm: 0, anchor: "top-left", marks: true},
-  "a4-4up": {page: "A4", orientation: "portrait", cols: 2, rows: 2, marginMm: 0, gutterMm: 3, anchor: "center", marks: true},
-  "a5-2up": {page: "A5", orientation: "landscape", cols: 2, rows: 1, marginMm: 0, gutterMm: 3, anchor: "center", marks: true}
+  card: {label: "بطاقة واحدة بمقاسها (PDF)", page: null, orientation: "portrait", cols: 1, rows: 1, marginMm: 0, gutterMm: 0, anchor: "top-left", marks: false},
+  single: {label: "A4 عمودي · بطاقة واحدة أعلى اليسار", page: "A4", orientation: "portrait", cols: 1, rows: 1, marginMm: 10, gutterMm: 0, anchor: "top-left", marks: true},
+  "a4-4up": {label: "A4 عمودي · 4 بطاقات (2×2)", page: "A4", orientation: "portrait", cols: 2, rows: 2, marginMm: 0, gutterMm: 3, anchor: "center", marks: true},
+  "a5-2up": {label: "A5 أفقي · بطاقتان (2×1)", page: "A5", orientation: "landscape", cols: 2, rows: 1, marginMm: 0, gutterMm: 3, anchor: "center", marks: true}
 };
 const SIDES = ["front", "back", "both"];
 // Duplex printing flips the sheet left↔right, so the back of the card in column c must sit in column (cols-1-c).
@@ -53,9 +53,13 @@ function planSheet(layoutName, card = {w: CARD.widthMm, h: CARD.heightMm}) {
       slots.push({col, row, x: x0 + col * (card.w + layout.gutterMm), y: y0 + row * (card.h + layout.gutterMm)});
     }
   }
+  // Duplex: after flipping the sheet about its vertical axis, the back of a card sits at the mirrored position
+  // (x' = pageWidth - x - cardWidth) -- true for off-centre layouts too (e.g. a single card at the top-left).
+  const backSlots = slots.map(s => ({...s, x: BACK_MIRROR ? page.w - s.x - card.w : s.x}));
+  if (!slots.length) throw fail("نمط الطباعة غير صالح."); // a sheet must hold at least one card (guards every page loop)
+
   // Tick length is limited by the free space beside the cards: the page margin, or half a gutter (each neighbour gets its half).
-  const room = [];
-  room.push(x0, page.w - (x0 + gridW), y0, page.h - (y0 + gridH));
+  const room = [x0, page.w - (x0 + gridW), y0, page.h - (y0 + gridH)];
   const gutters = [];
   if (layout.cols > 1) gutters.push(layout.gutterMm);
   if (layout.rows > 1) gutters.push(layout.gutterMm);
@@ -65,26 +69,20 @@ function planSheet(layoutName, card = {w: CARD.widthMm, h: CARD.heightMm}) {
     ...gutters.map(g => g / 2 - MARKS.offsetMm - MARKS.gapMm / 2)
   );
   const markLength = layout.marks ? Math.round(limit * 100) / 100 : 0;
-  const marks = [];
-  if (markLength >= 0.5) {
-    for (const s of slots) {
+  const marksFor = list => {
+    const out = [];
+    if (markLength < 0.5) return out;
+    for (const s of list) {
       for (const [cx, dx] of [[s.x, -1], [s.x + card.w, 1]]) {
         for (const [cy, dy] of [[s.y, -1], [s.y + card.h, 1]]) {
-          marks.push({x1: cx + dx * MARKS.offsetMm, y1: cy, x2: cx + dx * (MARKS.offsetMm + markLength), y2: cy});
-          marks.push({x1: cx, y1: cy + dy * MARKS.offsetMm, x2: cx, y2: cy + dy * (MARKS.offsetMm + markLength)});
+          out.push({x1: cx + dx * MARKS.offsetMm, y1: cy, x2: cx + dx * (MARKS.offsetMm + markLength), y2: cy});
+          out.push({x1: cx, y1: cy + dy * MARKS.offsetMm, x2: cx, y2: cy + dy * (MARKS.offsetMm + markLength)});
         }
       }
     }
-  }
-  if (!slots.length) throw fail("نمط الطباعة غير صالح."); // a sheet must hold at least one card (guards every page loop)
-  return {name: layoutName, page, card, cols: layout.cols, rows: layout.rows, slots, marks, markLength, perSheet: slots.length};
+    return out;
+  };
+  return {name: layoutName, page, card, cols: layout.cols, rows: layout.rows, slots, backSlots, marks: marksFor(slots), backMarks: marksFor(backSlots), markLength, perSheet: slots.length};
 }
 
-// Slot index for a card on the back side of a sheet (mirrored columns for duplex printing).
-function backSlot(plan, index) {
-  const s = plan.slots[index];
-  if (!BACK_MIRROR || plan.cols === 1) return s;
-  return plan.slots.find(t => t.row === s.row && t.col === plan.cols - 1 - s.col);
-}
-
-module.exports = {CARD, PAGES, MARKS, MAX_CARDS_PER_REQUEST, LAYOUTS, SIDES, BACK_MIRROR, planSheet, backSlot};
+module.exports = {CARD, PAGES, MARKS, MAX_CARDS_PER_REQUEST, LAYOUTS, SIDES, BACK_MIRROR, planSheet};
