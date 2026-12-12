@@ -264,25 +264,26 @@ class Service {
     if (members.length * count > sheets.MAX_CARDS_PER_REQUEST) throw fail(422, `الحد الأقصى ${sheets.MAX_CARDS_PER_REQUEST} بطاقة في الطلب الواحد.`);
     const cards = [];
     members.forEach((m, i) => { for (let c = 0; c < count; c++) cards.push(i); });
+    // Only the requested side(s) are built; a photo is read from disk only when the front prints it.
     const models = members.map((m, i) => ({
-      front: print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, photoBuffer: this.photoBuffer(m), side: "front"}),
-      back: print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, side: "back"})
+      front: side === "back" ? null : print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, photoBuffer: configs[i].fields.photo ? this.photoBuffer(m) : null, side: "front"}),
+      back: side === "front" ? null : print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, side: "back"})
     }));
     for (const [i, mm] of models.entries()) {
-      for (const model of [side !== "back" && mm.front, side !== "front" && mm.back]) {
+      for (const model of [mm.front, mm.back]) {
         if (model && !model.layout.fits) throw fail(422, members[i].fullName + " : " + model.layout.issues.filter(x => x.blocking).map(x => x.message).join(" "));
       }
     }
     const pages = [];
     for (let start = 0; start < cards.length; start += plan.perSheet) {
       const chunk = cards.slice(start, start + plan.perSheet);
-      if (side !== "back") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => ({model: models[mi].front, x: plan.slots[slot].x, y: plan.slots[slot].y, key: members[mi].id}))});
+      if (side !== "back") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => ({model: models[mi].front, x: plan.slots[slot].x, y: plan.slots[slot].y}))});
       if (side !== "front") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => {
         const target = sheets.backSlot(plan, slot);
-        return {model: models[mi].back, x: target.x, y: target.y, key: members[mi].id};
+        return {model: models[mi].back, x: target.x, y: target.y};
       })});
     }
-    const pdf = await this.pdf.renderSheets(pages, models[0].front.faces, sheets.MARKS);
+    const pdf = await this.pdf.renderSheets(pages, sheets.MARKS);
     this.store.audit(actor, "print.sheet", {layout, side, cards: cards.length});
     this.store.save();
     return {pdf, info: {layout, side, pages: pages.length, pageMm: plan.page, cardMm: plan.card, perSheet: plan.perSheet, cards: cards.length, markLengthMm: plan.markLength}};

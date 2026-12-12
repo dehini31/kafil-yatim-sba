@@ -64,6 +64,11 @@ for (const [label, viewport] of [["mobile", {width: 360, height: 740}], ["deskto
     await dialog.locator("select[name=side]").selectOption("both");
     const [sheet] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click()]);
     assert.match(sheet.suggestedFilename(), /-a4-4up-both\.pdf$/);
+    const sheetFile = path.join(app.dir, `sheet-${label}.pdf`);
+    await sheet.saveAs(sheetFile);
+    const sheetInfo = require("node:child_process").execFileSync("pdfinfo", [sheetFile]).toString();
+    assert.match(sheetInfo, /Pages:\s+2\b/, "one sheet of fronts + one of backs");
+    assert.match(sheetInfo, /Page size:\s+595\.\d+ x 841\.\d+ pts/, "A4 portrait");
     // out-of-range copies are refused in the form itself, before any request
     let requested = false;
     page.on("request", request => { if (request.url().includes("sheet.pdf")) requested = true; });

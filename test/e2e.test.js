@@ -337,3 +337,21 @@ test("PDF works with a tiny photo (small Buffers are views on a shared pool)", a
     assert.ok(out.pdf.length > 1000 && out.layout.fits);
   }
 });
+
+
+test("print size migration: the old 100 x 135 default becomes 100 x 145 once; later choices are kept", async () => {
+  const {Store} = require("../server/store");
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-size-"));
+  const old = {settings: {printVersion: 2, printDefaults: {widthMm: 100, heightMm: 135, orientation: "portrait", fields: {logo: true, association: true, office: true, photo: false, name: false, role: true, expiry: true, number: false, qr: true}}}};
+  fs.writeFileSync(path.join(dir, "db.json"), JSON.stringify(old));
+  let store = new Store(dir);
+  assert.equal(store.db.settings.printDefaults.heightMm, 145);
+  assert.equal(store.db.settings.printVersion, 3);
+  store.db.settings.printDefaults.heightMm = 135; store.save();   // admin chooses 135 again on purpose
+  store = new Store(dir);
+  assert.equal(store.db.settings.printDefaults.heightMm, 135, "not migrated again");
+  // a custom size is never touched
+  fs.writeFileSync(path.join(dir, "db.json"), JSON.stringify({settings: {printVersion: 2, printDefaults: {...old.settings.printDefaults, widthMm: 90, heightMm: 120}}}));
+  assert.deepEqual([new Store(dir).db.settings.printDefaults.widthMm, new Store(dir).db.settings.printDefaults.heightMm], [90, 120]);
+});

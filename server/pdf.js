@@ -27,23 +27,22 @@ async function createContext(doc, faces) {
   const regular = await doc.embedFont(faces.regular.bytes, {subset: false});
   const bold = await doc.embedFont(faces.bold.bytes, {subset: false});
   const logo = await doc.embedJpg(own(fs.readFileSync(path.join(root, "assets/logo.jpg"))));
-  const photos = new Map();
+  const photos = new WeakMap(); // by Buffer object: the same member's photo is embedded once, different photos never collide
   return {
     fonts: {regular, bold}, logo,
-    photo: async (key, buffer) => {
+    photo: async buffer => {
       if (!buffer) return logo;
-      if (!photos.has(key)) photos.set(key, await doc.embedJpg(own(buffer)));
-      return photos.get(key);
+      if (!photos.has(buffer)) photos.set(buffer, await doc.embedJpg(own(buffer)));
+      return photos.get(buffer);
     }
   };
 }
 
 // Draws one card model with its top-left corner at (ox, oy) mm on the page.
-async function drawCard(page, ctx, model, ox = 0, oy = 0, photoKey = "photo") {
+async function drawCard(page, ctx, model, ox = 0, oy = 0) {
   const H = page.getHeight();
   const X = mm => (ox + mm) * PT, Y = mm => H - (oy + mm) * PT;
   const keys = {regular: page.node.newFontDictionary(ctx.fonts.regular.name, ctx.fonts.regular.ref), bold: page.node.newFontDictionary(ctx.fonts.bold.name, ctx.fonts.bold.ref)};
-  const photo = await ctx.photo(photoKey, model.photoBuffer);
   const logo = ctx.logo;
 
   page.drawRectangle({x: X(0), y: Y(model.h), width: model.w * PT, height: model.h * PT, color: color(GREEN)});
@@ -82,6 +81,7 @@ async function drawCard(page, ctx, model, ox = 0, oy = 0, photoKey = "photo") {
       page.drawImage(logo, {x: cx - side / 2, y: cy - side / 2, width: side, height: side});
       page.pushOperators(popGraphicsState());
     } else if (b.kind === "photo") {
+      const photo = await ctx.photo(model.photoBuffer); // embedded only when a photo is actually drawn
       const cx = X(b.x + b.d / 2), cy = Y(b.y + b.d / 2), R = b.d * PT / 2, bw = b.d * 0.7 / 24 * PT;
       page.drawCircle({x: cx, y: cy, size: R - bw / 2, color: color(PHOTO_BG), borderColor: color(GOLD), borderWidth: bw});
       const clipR = b.d * 22.6 / 48 * PT, box = b.d * 21.4 / 24 * PT;
@@ -133,14 +133,17 @@ async function render(model) {
   return {pdf: Buffer.from(await doc.save()), layout: model.layout};
 }
 
-// Print sheets. pages: [{pageMm: {w, h}, cards: [{model, x, y, key}], marks: [{x1,y1,x2,y2}], markStyle}]
-async function renderSheets(pages, faces, markStyle) {
+// Print sheets. pages: [{pageMm: {w, h}, cards: [{model, x, y}], marks: [{x1,y1,x2,y2}]}]; markStyle: {weightPt, color}
+async function renderSheets(pages, markStyle) {
   const doc = await newDocument();
-  const ctx = await createContext(doc, faces);
+  const first = pages.flatMap(p => p.cards)[0];
+  if (!first) throw new Error("No cards to print");
+  const ctx = await createContext(doc, first.model.faces); // every card shapes its text with these same faces
+  if (pages.some(p => p.cards.some(c => c.model.faces !== first.model.faces))) throw new Error("Cards must share one set of fonts");
   for (const spec of pages) {
     const page = doc.addPage([spec.pageMm.w * PT, spec.pageMm.h * PT]);
     const H = page.getHeight();
-    for (const c of spec.cards) await drawCard(page, ctx, c.model, c.x, c.y, c.key);
+    for (const c of spec.cards) await drawCard(page, ctx, c.model, c.x, c.y);
     for (const m of spec.marks) {
       page.drawLine({start: {x: m.x1 * PT, y: H - m.y1 * PT}, end: {x: m.x2 * PT, y: H - m.y2 * PT}, thickness: markStyle.weightPt, color: color(markStyle.color)});
     }

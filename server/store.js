@@ -31,8 +31,10 @@ class Store {
   }
   // Older databases: add new contact keys and, once, fill still-empty ones with the official defaults.
   migrate() {
-    const d = defaults().settings, s = this.db.settings;
+    const d = defaults().settings;
+    const s = this.db.settings ||= {};
     let changed = false;
+    for (const key of ["contacts", "publicFields", "printDefaults"]) if (!s[key]) { s[key] = JSON.parse(JSON.stringify(d[key])); changed = true; }
     for (const key of Object.keys(d.contacts)) if (!(key in s.contacts)) { s.contacts[key] = d.contacts[key]; changed = true; }
     if (s.contactsVersion !== d.contactsVersion) {
       for (const key of Object.keys(d.contacts)) if (s.contacts[key] === "" && d.contacts[key]) s.contacts[key] = d.contacts[key];

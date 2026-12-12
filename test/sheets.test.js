@@ -244,6 +244,50 @@ test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => 
   assert.deepEqual(pageInfo(card, "cardboth"), {pages: 2, sizes: [[100, 145], [100, 145]]});
 });
 
+test("renderSheets: different photos stay different, photos are embedded only when drawn", async () => {
+  const sharp = require("sharp");
+  const pdfModule = require("../server/pdf");
+  const jpg = color => sharp({create: {width: 300, height: 300, channels: 3, background: color}}).jpeg().toBuffer();
+  const [red, blue] = [await jpg("#cc2222"), await jpg("#2222cc")];
+  const base = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {logo: true, role: true, expiry: true, qr: true}};
+  const withPhoto = print.normalizeConfig({fields: {photo: true}}, base), noPhoto = print.normalizeConfig(null, base);
+  const model = (buffer, config) => print.makeModel({member: {fullName: "ع", role: "ع", expiresAt: "2099-01-01"}, config, publicUrl: "https://x.test/m/", photoBuffer: buffer});
+  const images = async (cards, name) => {
+    const file = path.join(app.dir, name + ".pdf");
+    fs.writeFileSync(file, await pdfModule.renderSheets([{pageMm: {w: 210, h: 297}, marks: [], cards}], sheets.MARKS));
+    // pdfimages lists every placement; count distinct embedded image objects (the "object ID" column)
+    const rows = execFileSync("pdfimages", ["-list", file]).toString().trim().split("\n").slice(2).map(line => line.trim().split(/\s+/));
+    return new Set(rows.map(c => c[10] + " " + c[11])).size;
+  };
+  // two cards, two different photos, no key anywhere: logo + 2 photos
+  assert.equal(await images([{model: model(red, withPhoto), x: 5, y: 5}, {model: model(blue, withPhoto), x: 105, y: 5}], "photos2"), 3);
+  // the same photo twice is embedded once: logo + 1 photo
+  assert.equal(await images([{model: model(red, withPhoto), x: 5, y: 5}, {model: model(red, withPhoto), x: 105, y: 5}], "photos1"), 2);
+  // a photo that the layout does not draw is not embedded: logo only
+  assert.equal(await images([{model: model(red, noPhoto), x: 5, y: 5}], "nophoto"), 1);
+  await assert.rejects(pdfModule.renderSheets([{pageMm: {w: 210, h: 297}, marks: [], cards: []}], sheets.MARKS), /No cards/);
+});
+
+test("back-only sheets do not touch photos or build front models", async () => {
+  const reads = [];
+  const original = app.service.photoBuffer;
+  app.service.photoBuffer = function (m) { reads.push(m.id); return original.call(this, m); };
+  try {
+    const back = await api.call("POST", "/api/print-sheet", {layout: "a4-4up", side: "back", memberIds: [A.id, B.id]}, {raw: true});
+    assert.equal(back.status, 200);
+    assert.deepEqual(reads, [], "no photo read for a back-only request");
+    // front without the photo field enabled: still no photo read
+    const front = await api.call("POST", "/api/print-sheet", {layout: "single", side: "front", memberIds: [A.id]}, {raw: true});
+    assert.equal(front.status, 200);
+    assert.deepEqual(reads, [], "photo field off: nothing read");
+    const withPhoto = await api.call("POST", "/api/print-sheet", {layout: "single", side: "front", memberIds: [A.id], config: {fields: {photo: true}}}, {raw: true});
+    assert.equal(withPhoto.status, 200);
+    assert.deepEqual(reads, [A.id], "photo read only when the front prints it");
+  } finally {
+    app.service.photoBuffer = original;
+  }
+});
+
 test("sheet API validation and authorisation", async () => {
   assert.equal((await get(`/api/members/${A.id}/sheet.pdf?layout=bogus`)).status, 422);
   assert.equal((await get(`/api/members/${A.id}/sheet.pdf?layout=single&side=sideways`)).status, 422);
