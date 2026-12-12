@@ -11,7 +11,10 @@ const PAGES = {
 };
 
 // Crop marks: short ticks outside every card corner, never touching the card.
-const MARKS = {offsetMm: 0.5, lengthMm: 4, weightPt: 0.35, color: "#000000"};
+// gapMm: minimum clear space between the ticks of two neighbouring cards in a gutter.
+const MARKS = {offsetMm: 0.5, lengthMm: 4, gapMm: 0.5, weightPt: 0.35, color: "#000000"};
+// Upper bound for one print request (cards, not sheets): keeps a single render bounded.
+const MAX_CARDS_PER_REQUEST = 400;
 
 // Print modes. `card` = page is the card itself (the stored PDF, unchanged behaviour).
 const LAYOUTS = {
@@ -49,7 +52,7 @@ function planSheet(layoutName, card = {w: CARD.widthMm, h: CARD.heightMm}) {
       slots.push({col, row, x: x0 + col * (card.w + layout.gutterMm), y: y0 + row * (card.h + layout.gutterMm)});
     }
   }
-  // Tick length is limited by the free space beside the cards (page margin, or half a gutter minus both offsets).
+  // Tick length is limited by the free space beside the cards: the page margin, or half a gutter (each neighbour gets its half).
   const room = [];
   room.push(x0, page.w - (x0 + gridW), y0, page.h - (y0 + gridH));
   const gutters = [];
@@ -58,7 +61,7 @@ function planSheet(layoutName, card = {w: CARD.widthMm, h: CARD.heightMm}) {
   const limit = Math.min(
     MARKS.lengthMm,
     ...room.map(space => space - MARKS.offsetMm),
-    ...gutters.map(g => g - 2 * MARKS.offsetMm)
+    ...gutters.map(g => g / 2 - MARKS.offsetMm - MARKS.gapMm / 2)
   );
   const markLength = layout.marks ? Math.round(limit * 100) / 100 : 0;
   const marks = [];
@@ -82,4 +85,4 @@ function backSlot(plan, index) {
   return plan.slots.find(t => t.row === s.row && t.col === plan.cols - 1 - s.col);
 }
 
-module.exports = {CARD, PAGES, MARKS, LAYOUTS, SIDES, BACK_MIRROR, planSheet, backSlot};
+module.exports = {CARD, PAGES, MARKS, MAX_CARDS_PER_REQUEST, LAYOUTS, SIDES, BACK_MIRROR, planSheet, backSlot};

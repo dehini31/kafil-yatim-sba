@@ -296,12 +296,15 @@ function printPanel(dialog, m) {
     const button = event.target;
     button.disabled = true;
     try {
-      const query = new URLSearchParams({layout: layoutSelect.value, side: sideOut.value});
+      const layout = layoutSelect.value, side = sideOut.value; // the values sent, not whatever the selects show later
+      const query = new URLSearchParams({layout, side});
       if (copies.value) query.set("copies", copies.value);
       const response = await fetch(`${API}/members/${m.id}/sheet.pdf?${query}`, {credentials: "same-origin", headers: {"x-requested-with": "kafil-admin"}});
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "خطأ " + response.status);
-      const link = h("a", {href: URL.createObjectURL(await response.blob()), download: `${m.slug}-${layoutSelect.value}-${sideOut.value}.pdf`});
+      const url = URL.createObjectURL(await response.blob());
+      const link = h("a", {href: url, download: `${m.slug}-${layout}-${side}.pdf`});
       document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
       notify(msg, "ok", `تم إنشاء ورقة الطباعة (${response.headers.get("x-sheet-pages") || "?"} صفحة).`);
     } catch (error) { notify(msg, "err", error.message); }
     button.disabled = false;

@@ -258,7 +258,8 @@ class Service {
     if (sizes.some(z => z.w !== sizes[0].w || z.h !== sizes[0].h)) throw fail(422, "مقاسات الطباعة مختلفة بين الأعضاء المختارين.");
     const plan = sheets.planSheet(layout, {w: sizes[0].w, h: sizes[0].h});
     let count = copies == null || copies === "" ? (members.length === 1 ? plan.perSheet : 1) : Number(copies);
-    if (!Number.isInteger(count) || count < 1 || count > 400) throw fail(422, "عدد النسخ غير صالح.");
+    if (!Number.isInteger(count) || count < 1 || count > sheets.MAX_CARDS_PER_REQUEST) throw fail(422, "عدد النسخ غير صالح.");
+    if (members.length * count > sheets.MAX_CARDS_PER_REQUEST) throw fail(422, `الحد الأقصى ${sheets.MAX_CARDS_PER_REQUEST} بطاقة في الطلب الواحد.`);
     const cards = [];
     members.forEach((m, i) => { for (let c = 0; c < count; c++) cards.push(i); });
     const models = members.map((m, i) => ({

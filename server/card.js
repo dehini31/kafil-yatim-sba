@@ -125,7 +125,7 @@ function layoutBack({member, config, publicUrl, size}) {
   const left = (3.2 + 0.4 + 2.4) * u, top = (3.2 + 0.4 + 3.5) * u;
   const cw = w - 2 * left, ch = h - 2 * top;
   const showLogo = config.fields.logo !== false;
-  const role = member.role ? String(member.role) : "";
+  const role = config.fields.role !== false && member.role ? String(member.role) : "";
   const orn = BACK.ornamentU;
   const issues = [];
   // Landscape: role on the left, logo on the right (same side logic as the front); portrait: one centred stack.

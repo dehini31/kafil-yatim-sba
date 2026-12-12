@@ -99,6 +99,11 @@ test("planSheet geometry: slots, gutters, margins and crop marks", () => {
   assert.deepEqual(four.slots.map(s => [s.x, s.y]), [[3.5, 2], [106.5, 2], [3.5, 150], [106.5, 150]]);
   assert.equal(four.marks.length, 32);
   assert.ok(four.markLength > 0 && four.markLength <= 1.5 + 1e-9, "tick fits the 2 mm page margin");
+  // ticks in a gutter: each neighbour gets half, so they never meet or overlap
+  const inGutter = four.marks.filter(m => m.y1 === m.y2 && m.y1 === 2 && m.x1 > 103.5 && m.x2 < 106.5 || m.y1 === m.y2 && m.y1 === 2 && m.x2 > 103.5 && m.x1 < 106.5);
+  assert.equal(inGutter.length, 2);
+  const [first, second] = inGutter.map(m => [Math.min(m.x1, m.x2), Math.max(m.x1, m.x2)]).sort((a, b) => a[0] - b[0]);
+  assert.ok(second[0] - first[1] >= sheets.MARKS.gapMm - 1e-9, `gutter ticks keep a clear gap: ${first} | ${second}`);
 
   const two = sheets.planSheet("a5-2up");
   assert.deepEqual(two.page, {w: 210, h: 148});
@@ -136,6 +141,13 @@ test("back side model: only the logo and the role title (plus decoration), no QR
   assert.ok(long.layout.fits && long.boxes.find(b => b.kind === "text").lines.length >= 2);
 });
 
+test("back side honours the role field", () => {
+  const config = print.normalizeConfig({fields: {role: false}}, {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {logo: true, role: true}});
+  const model = print.makeModel({member: {role: "مسؤول الإعلام"}, config, publicUrl: "https://x.test/", side: "back"});
+  assert.equal(model.boxes.filter(b => b.kind === "text").length, 0, "role hidden when its field is off");
+  assert.ok(model.boxes.some(b => b.kind === "logo") && model.layout.fits);
+});
+
 test("single: one card top-left with crop marks, QR scans", async () => {
   const r = await get(`/api/members/${A.id}/sheet.pdf?layout=single&side=front`);
   assert.equal(r.status, 200);
@@ -166,7 +178,7 @@ test("a4-4up: 2 x 2 cards on A4 with gutters and crop marks", async () => {
     assert.equal(decodeAt(png, {x: s.x, y: s.y, w: 100, h: 145}), A.url, `QR at ${s.x},${s.y}`);
   }
   // a mark sits in the 3 mm gutter between the columns, level with the card edge
-  assert.ok(dark(png, 3.5 + 100 + 0.5 + 0.8, 2), "gutter tick");
+  assert.ok(dark(png, 3.5 + 100 + 0.5 + 0.3, 2), "gutter tick");
   // two members -> one card each, remaining slots empty
   const two = await api.call("POST", "/api/print-sheet", {layout: "a4-4up", side: "front", memberIds: [A.id, B.id]}, {raw: true});
   const png2 = await raster(Buffer.from(await two.arrayBuffer()), "four2");
@@ -212,6 +224,10 @@ test("sheet API validation and authorisation", async () => {
   assert.equal((await get(`/api/members/${A.id}/sheet.pdf?layout=single&side=sideways`)).status, 422);
   assert.equal((await get(`/api/members/${A.id}/sheet.pdf?layout=single&copies=0`)).status, 422);
   assert.equal((await api.call("POST", "/api/print-sheet", {layout: "single", memberIds: []})).status, 422);
+  // the cap is on the total number of cards in a request, not only per member
+  const tooMany = await api.call("POST", "/api/print-sheet", {layout: "a4-4up", memberIds: [A.id, B.id], copies: sheets.MAX_CARDS_PER_REQUEST / 2 + 1});
+  assert.equal(tooMany.status, 422);
+  assert.match(tooMany.json.error, /400/);
   assert.equal((await api.call("POST", "/api/print-sheet", {layout: "single", memberIds: ["00000000-0000-4000-8000-000000000000"]})).status, 404);
   const anon = client(app.origin);
   assert.equal((await anon.call("GET", `/api/members/${A.id}/sheet.pdf?layout=single`)).status, 401);

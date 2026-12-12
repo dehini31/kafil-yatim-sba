@@ -51,7 +51,7 @@ Face (`side`) : `front`, `back` ou `both` (recto puis verso page par page ; en r
 
 - Fiche d'un adhérent → **أوراق الطباعة** : choisir le mode, la face, le nombre de copies (vide = remplir la feuille), **تنزيل ورقة الطباعة**. La liste déroulante de l'aperçu bascule recto/verso.
 - API : `GET /api/members/:id/sheet.pdf?layout=a4-4up&side=both&copies=4` ; plusieurs adhérents : `POST /api/print-sheet {"layout":"a5-2up","side":"both","memberIds":[…]}` (une carte par adhérent ; un seul adhérent = copies pour remplir la feuille). Aperçu : `POST /api/print-preview {…, "side":"back"}`.
-- Sur A4 2 × 2 les marges de page sont de 2 à 3,5 mm : les repères y sont courts (1,5 mm) et la plupart des imprimantes ne couvrent pas les 3 premiers millimètres ; pour des repères plus visibles utiliser `single`.
+- Sur A4 2 × 2 les marges de page sont de 2 à 3,5 mm : les repères y sont courts (0,75 mm) et la plupart des imprimantes ne couvrent pas les 3 premiers millimètres ; pour des repères plus visibles utiliser `single`.
 
 ## Fonctionnement
 

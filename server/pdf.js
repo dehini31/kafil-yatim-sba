@@ -92,7 +92,7 @@ async function drawCard(page, ctx, model, ox = 0, oy = 0, photoKey = "photo") {
       page.drawImage(photo, {x: left, y: topY - dh, width: dw, height: dh});
       page.pushOperators(popGraphicsState());
     } else if (b.kind === "ring") {
-      page.drawCircle({x: X(b.cx), y: Y(b.cy), size: b.r * PT, borderColor: color(GOLD), borderWidth: b.width * PT, borderOpacity: b.opacity});
+      page.drawCircle({x: X(b.cx), y: Y(b.cy), size: (b.r - b.width / 2) * PT, borderColor: color(GOLD), borderWidth: b.width * PT, borderOpacity: b.opacity}); // outer edge = b.r, as in the HTML border-box
     } else if (b.kind === "dot") {
       page.drawCircle({x: X(b.cx), y: Y(b.cy), size: b.r * PT, color: color(GOLD)});
     } else if (b.kind === "rule") {
