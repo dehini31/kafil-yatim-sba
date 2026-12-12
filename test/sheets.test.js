@@ -117,14 +117,23 @@ test("planSheet geometry: slots, gutters, margins and crop marks", () => {
   assert.deepEqual([0, 1].map(i => sheets.backSlot(two, i).col), [1, 0]);
 });
 
-test("back side model contains only the role title and the QR", () => {
-  const config = print.normalizeConfig(null, {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {qr: true, role: true}});
-  const model = print.makeModel({member: {fullName: "اسم", role: "مسؤول الإعلام", expiresAt: "2099-01-01"}, config, publicUrl: "https://dehini.com/kafil/members/abc12345/", side: "back"});
-  assert.deepEqual([...new Set(model.boxes.map(b => b.kind))].sort(), ["qr", "text"]);
+test("back side model: only the logo and the role title (plus decoration), no QR", () => {
+  const config = print.normalizeConfig(null, {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {logo: true, role: true}});
+  const model = print.makeModel({member: {fullName: "اسم", role: "مسؤول الإعلام", expiresAt: "2099-01-01", memberNumber: "7"}, config, publicUrl: "https://dehini.com/kafil/members/abc12345/", side: "back"});
+  const kinds = new Set(model.boxes.map(b => b.kind));
+  assert.deepEqual([...kinds].filter(k => !["logo", "text", "ring", "dot", "rule"].includes(k)), [], "nothing but logo, role and decoration");
+  assert.ok(kinds.has("logo") && kinds.has("text") && !kinds.has("qr") && !kinds.has("photo"));
   assert.ok(model.layout.fits);
-  const text = model.boxes.find(b => b.kind === "text");
-  assert.ok(text.size > 8, "role title is large");
-  assert.equal(text.lines.join(" "), "مسؤول الإعلام");
+  const texts = model.boxes.filter(b => b.kind === "text");
+  assert.equal(texts.length, 1);
+  assert.equal(texts[0].lines.join(" "), "مسؤول الإعلام");
+  assert.ok(texts[0].size > 8, "role title is large");
+  // every drawn element stays inside the gold frame
+  const f = model.frame;
+  for (const b of model.boxes.filter(x => x.kind === "ring")) assert.ok(b.cx - b.r >= f.x && b.cx + b.r <= f.x + f.w && b.cy - b.r >= f.y && b.cy + b.r <= f.y + f.h, "ring inside frame");
+  // a very long title wraps and still fits
+  const long = print.makeModel({member: {role: "أمين المال المكلف بالشؤون الاجتماعية والتنسيق مع المكاتب البلدية"}, config, publicUrl: "https://x.test/", side: "back"});
+  assert.ok(long.layout.fits && long.boxes.find(b => b.kind === "text").lines.length >= 2);
 });
 
 test("single: one card top-left with crop marks, QR scans", async () => {
@@ -168,7 +177,11 @@ test("a4-4up: 2 x 2 cards on A4 with gutters and crop marks", async () => {
 });
 
 test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => {
+  const captured = {};
+  const original = app.service.pdf.renderSheets;
+  app.service.pdf.renderSheets = async (pages, ...rest) => { captured.pages = pages; return original(pages, ...rest); };
   const r = await api.call("POST", "/api/print-sheet", {layout: "a5-2up", side: "both", memberIds: [A.id, B.id]}, {raw: true});
+  app.service.pdf.renderSheets = original;
   assert.equal(r.status, 200);
   const pdf = Buffer.from(await r.arrayBuffer());
   assert.deepEqual(pageInfo(pdf, "a5"), {pages: 2, sizes: [[210, 148], [210, 148]]});
@@ -177,9 +190,16 @@ test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => 
   for (const s of [s0, s1]) { const box = greenBox(front, {x: s.x - 1, y: s.y - 1, w: 102, h: 147}); near(box.x, s.x, 0.4, "x"); near(box.h, 145, 0.5, "h"); }
   assert.equal(decodeAt(front, {x: s0.x, y: s0.y, w: 100, h: 145}), A.url);
   assert.equal(decodeAt(front, {x: s1.x, y: s1.y, w: 100, h: 145}), B.url);
-  // duplex: the back of A (left on the front) is on the right
-  assert.equal(decodeAt(back, {x: s1.x, y: s1.y, w: 100, h: 145}), A.url);
-  assert.equal(decodeAt(back, {x: s0.x, y: s0.y, w: 100, h: 145}), B.url);
+  // duplex: the back of A (left on the front) is on the right, the back of B on the left
+  for (const s of [s0, s1]) { const box = greenBox(back, {x: s.x - 1, y: s.y - 1, w: 102, h: 147}); near(box.x, s.x, 0.4, "back x"); near(box.h, 145, 0.5, "back h"); }
+  const backs = captured.pages[1].cards;
+  assert.equal(backs[0].model.boxes.find(b => b.kind === "text").lines.join(" "), "مسؤول الإعلام");
+  assert.equal(backs[0].x, s1.x, "A's back on the right");
+  assert.equal(backs[1].model.boxes.find(b => b.kind === "text").lines.join(" "), "أمين المال");
+  assert.equal(backs[1].x, s0.x, "B's back on the left");
+  assert.equal(decodeAt(back, {x: s0.x, y: s0.y, w: 100, h: 145}), null, "no QR on the back");
+  // the logo is drawn: white disc at the logo centre of each back
+  for (const c of backs) { const logo = c.model.boxes.find(b => b.kind === "logo"); const [r, g, b] = px(back, Math.round((c.x + logo.x + logo.d / 2) * PXMM), Math.round((c.y + logo.y + logo.d / 2) * PXMM)); assert.ok(r > 200 || g > 100, "logo present"); }
   // back-only and the stored default stay available
   const only = Buffer.from(await (await get(`/api/members/${A.id}/sheet.pdf?layout=a5-2up&side=back&copies=2`)).arrayBuffer());
   assert.equal(pageInfo(only, "a5back").pages, 1);
@@ -206,7 +226,7 @@ test("preview can show the back side", async () => {
   const pv = await api.call("POST", "/api/print-preview", {memberId: A.id, side: "back"});
   assert.equal(pv.status, 200);
   const html = (await api.call("GET", "/api/print-preview/" + pv.json.token)).text;
-  assert.ok(html.includes('id="qr"') && !html.includes("صالحة إلى"), "back has QR and no validity line");
+  assert.ok(!html.includes('id="qr"') && !html.includes("صالحة إلى") && html.includes("<img"), "back has the logo and no QR or validity line");
   assert.equal((await api.call("POST", "/api/print-preview", {memberId: A.id, side: "x"})).status, 422);
   // samples for review (written when SAMPLES_DIR is set)
   if (process.env.SAMPLES_DIR) {

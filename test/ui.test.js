@@ -64,7 +64,7 @@ for (const [label, viewport] of [["mobile", {width: 360, height: 740}], ["deskto
     await dialog.locator("select[name=side]").selectOption("both");
     const [sheet] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click()]);
     assert.match(sheet.suggestedFilename(), /-a4-4up-both\.pdf$/);
-    // preview can switch to the back side (role + QR only)
+    // preview can switch to the back side (logo + role only)
     await dialog.locator("select[aria-label]").first().waitFor();
     if (shots) await page.screenshot({path: path.join(shots, `admin-${label}.png`), fullPage: false});
     if (label === "mobile") assert.ok(await noHorizontalScroll(page), "admin has no horizontal scroll at 360px");

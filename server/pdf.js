@@ -91,6 +91,10 @@ async function drawCard(page, ctx, model, ox = 0, oy = 0, photoKey = "photo") {
       page.pushOperators(pushGraphicsState(), ...circleOps(cx, cy, clipR), clip(), endPath());
       page.drawImage(photo, {x: left, y: topY - dh, width: dw, height: dh});
       page.pushOperators(popGraphicsState());
+    } else if (b.kind === "ring") {
+      page.drawCircle({x: X(b.cx), y: Y(b.cy), size: b.r * PT, borderColor: color(GOLD), borderWidth: b.width * PT, borderOpacity: b.opacity});
+    } else if (b.kind === "dot") {
+      page.drawCircle({x: X(b.cx), y: Y(b.cy), size: b.r * PT, color: color(GOLD)});
     } else if (b.kind === "rule") {
       page.drawRectangle({x: X(b.x), y: Y(b.y + b.h), width: b.w * PT, height: b.h * PT, color: color(GOLD)});
     } else if (b.kind === "qr") {

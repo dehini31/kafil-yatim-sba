@@ -271,7 +271,7 @@ function previewPane(request) {
   return {node: h("div", {}, wrap, notes), update};
 }
 const SHEET_LAYOUTS = [["card", "بطاقة واحدة بمقاسها (PDF)"], ["single", "ورقة A4 : بطاقة واحدة (أعلى اليسار)"], ["a4-4up", "ورقة A4 : 4 بطاقات (2×2)"], ["a5-2up", "ورقة A5 أفقية : بطاقتان"]];
-const SHEET_SIDES = [["front", "الوجه الأمامي"], ["back", "الوجه الخلفي (المنصب + QR)"], ["both", "الوجهان"]];
+const SHEET_SIDES = [["front", "الوجه الأمامي"], ["back", "الوجه الخلفي (الشعار + المنصب)"], ["both", "الوجهان"]];
 
 function printPanel(dialog, m) {
   const settings = state.settings || {publicFields: {}, printDefaults: {}};

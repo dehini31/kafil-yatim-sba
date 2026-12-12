@@ -38,7 +38,7 @@ L'interface d'administration et les messages du serveur sont en arabe (RTL) ; la
 
 ## Feuilles d'impression (recto, verso, plusieurs cartes par page)
 
-Carte standard **100 × 145 mm** (constantes dans `server/sheet.js`, avec les formats de page, marges, gouttières et repères de coupe). Verso : seulement le titre du poste en grand et le QR.
+Carte standard **100 × 145 mm** (constantes dans `server/sheet.js`, avec les formats de page, marges, gouttières et repères de coupe). Verso : seulement le logo (grand, entouré de fins anneaux dorés) et le titre du poste en grand (المنصب داخل الجمعية) ; pas de QR ni d'autre texte.
 
 | Mode (`layout`) | Page | Disposition |
 | --- | --- | --- |
