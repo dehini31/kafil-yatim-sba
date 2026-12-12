@@ -14,10 +14,10 @@ const PRINT_FIELDS = [
   ["photo", "الصورة", "photo"], ["name", "الاسم الكامل", "always"], ["role", "المنصب", "role"],
   ["expiry", "تاريخ الانتهاء", "expiry"], ["number", "رقم العضوية", "memberNumber"], ["qr", "رمز QR", null]
 ];
-const SHEET_LAYOUTS = [["a4-4up", "A4 عمودي · 4 بطاقات (2×2)"], ["a5-2up", "A5 أفقي · بطاقتان"], ["a4-single", "A4 · بطاقة واحدة أعلى اليسار"]];
-// Printer setting that turns the sheet about its vertical axis (matches server/print-sheet.js LAYOUTS.duplex).
-const SHEET_DUPLEX = {"a4-4up": "القلب على الحافة الطويلة", "a5-2up": "القلب على الحافة القصيرة", "a4-single": "القلب على الحافة الطويلة"};
-const SHEET_SIDES = [["front", "الوجه الأمامي فقط"], ["back", "الوجه الخلفي فقط"], ["both", "الوجهان (أمامي ثم خلفي لكل ورقة)"]];
+const BATCH_LAYOUTS = [["a4-4up", "A4 عمودي · 4 بطاقات (2×2)"], ["a5-2up", "A5 أفقي · بطاقتان"], ["single", "A4 · بطاقة واحدة أعلى اليسار"]];
+// Printer setting that turns the sheet about its vertical axis (mirrored positions: server/sheet.js backSlots).
+const SHEET_DUPLEX = {"a4-4up": "القلب على الحافة الطويلة", "a5-2up": "القلب على الحافة القصيرة", single: "القلب على الحافة الطويلة"};
+const SHEET_SIDES = [["front", "الوجه الأمامي فقط"], ["back", "الوجه الخلفي فقط (الشعار + المنصب)"], ["both", "الوجهان (أمامي ثم خلفي لكل ورقة)"]];
 const SHEET_MAX = 40;
 let state = {me: null, members: [], settings: null, q: "", status: "", tab: "members", timer: null, selected: new Set(), sheetLayout: "a4-4up", sheetSide: "front", visits: null};
 
@@ -181,7 +181,7 @@ function drawList() {
 function renderCards() {
   const main = document.getElementById("main");
   const layout = h("select", {"aria-label": "تخطيط ورقة الطباعة", onchange: event => { state.sheetLayout = event.target.value; }},
-    SHEET_LAYOUTS.map(([id, label]) => h("option", {value: id, selected: state.sheetLayout === id}, label)));
+    BATCH_LAYOUTS.map(([id, label]) => h("option", {value: id, selected: state.sheetLayout === id}, label)));
   const duplexHint = h("p", {class: "muted small", id: "duplex-hint"});
   const showHint = () => {
     duplexHint.textContent = state.sheetSide === "front" ? ""
@@ -199,7 +199,7 @@ function renderCards() {
     notify(msg, "warn", "جارٍ تجهيز ورقة الطباعة…");
     const side = state.sheetSide;
     try {
-      await downloadPdf("/print-sheet", {layout: state.sheetLayout, memberIds: ids, side}, side === "front" ? `cards-${state.sheetLayout}.pdf` : `cards-${state.sheetLayout}-${side}.pdf`);
+      await downloadPdf("/print-sheet", {layout: state.sheetLayout, memberIds: ids, side, copies: 1}, side === "front" ? `cards-${state.sheetLayout}.pdf` : `cards-${state.sheetLayout}-${side}.pdf`);
       notify(msg, "ok", `تم تنزيل ورقة الطباعة (${ids.length} بطاقة). اطبع بمقياس 100% دون ملاءمة للصفحة.`);
     } catch (error) { notify(msg, "err", error.message); }
     event.target.disabled = false;
@@ -207,7 +207,7 @@ function renderCards() {
   main.replaceChildren(
     h("div", {class: "card"}, h("div", {class: "row grow"}, ...filters())),
     h("div", {class: "card"}, h("h2", {}, "طباعة مجمّعة"),
-      h("p", {class: "muted"}, `تُجمع ملفات PDF الجاهزة (100 × 135 ملم) على ورق قياسي مع علامات القص. الحد الأقصى ${SHEET_MAX} بطاقة. الوجه الخلفي يحمل المنصب ورمز QR نفسه فقط.`),
+      h("p", {class: "muted"}, `تُرسم البطاقات المحددة (100 × 145 ملم) على ورق قياسي مع علامات القص، بطاقة لكل عضو محدد. الحد الأقصى ${SHEET_MAX} بطاقة. الوجه الخلفي يحمل الشعار والمنصب فقط.`),
       h("div", {class: "row sheet-bar"}, layout, sideSelect, printButton, h("span", {class: "muted", id: "sel-count"})), duplexHint, msg),
     h("div", {class: "card", id: "cards-list"}));
   showHint();
@@ -342,7 +342,7 @@ function drawDetail(dialog, m) {
           download(`${API}/members/${m.id}/qr.png`, "تنزيل رمز QR"),
           download(`${API}/members/${m.id}/card.pdf`, "تنزيل PDF")),
         h("h2", {}, "وجها البطاقة"),
-        h("p", {class: "muted small"}, "الوجه الخلفي: المنصب ورمز QR نفسه فقط (نفس الرابط الموثّق)، بنفس مقاس الوجه الأمامي."),
+        h("p", {class: "muted small"}, "الوجه الخلفي: الشعار والمنصب فقط، بنفس مقاس الوجه الأمامي."),
         h("div", {class: "actions"}, ...sideButtons(m, "front"), ...sideButtons(m, "back")),
         msg),
       h("div", {class: "actions"},
@@ -401,26 +401,63 @@ function previewPane(request) {
   };
   return {node: h("div", {}, wrap, notes), update};
 }
+const SHEET_LAYOUTS = [["card", "بطاقة واحدة بمقاسها (PDF)"], ["single", "ورقة A4 : بطاقة واحدة (أعلى اليسار)"], ["a4-4up", "ورقة A4 : 4 بطاقات (2×2)"], ["a5-2up", "ورقة A5 أفقية : بطاقتان"]];
+
 function printPanel(dialog, m) {
   const settings = state.settings || {publicFields: {}, printDefaults: {}};
   const effective = m.pdf.config || m.print || settings.printDefaults;
   const msg = h("div");
+  const sideSelect = h("select", {"aria-label": "الوجه المعروض في المعاينة", onchange: () => pane.update()},
+    h("option", {value: "front"}, "معاينة : الوجه الأمامي"), h("option", {value: "back"}, "معاينة : الوجه الخلفي"));
   const trigger = debounce(() => pane.update(), 300);
   const form = printForm(m.print || effective, settings, trigger);
-  let pane;
-  pane = previewPane(() => api("POST", "/print-preview", {memberId: m.id, config: form.read()}));
+  const pane = previewPane(() => api("POST", "/print-preview", {memberId: m.id, config: form.read(), side: sideSelect.value}));
   pane.update();
   const run = (label, fn, cls = "btn") => h("button", {class: cls, onclick: async event => {
     event.target.disabled = true;
     try { await fn(); await dialog.refresh(); } catch (error) { notify(msg, "err", error.message); event.target.disabled = false; }
   }}, label);
+
+  // Print sheets (several cards per page, crop marks, front / back / both).
+  const layoutSelect = h("select", {name: "layout", "aria-label": "ورقة الطباعة"}, SHEET_LAYOUTS.map(([v, t]) => h("option", {value: v, selected: v === "a4-4up"}, t)));
+  const sideOut = h("select", {name: "side", "aria-label": "الوجه"}, SHEET_SIDES.map(([v, t]) => h("option", {value: v, selected: v === "both"}, t)));
+  const copies = h("input", {type: "number", name: "copies", min: 1, max: 400, placeholder: "تلقائي", "aria-label": "عدد النسخ", style: "width:110px"});
+  const download = h("button", {class: "btn primary", type: "button", onclick: async event => {
+    const button = event.target;
+    button.disabled = true;
+    try {
+      const layout = layoutSelect.value, side = sideOut.value; // the values sent, not whatever the selects show later
+      const query = new URLSearchParams({layout, side});
+      if (copies.value !== "") {
+        const n = Number(copies.value);
+        if (!Number.isInteger(n) || n < 1 || n > 400) throw new Error("عدد النسخ : رقم صحيح بين 1 و400.");
+        query.set("copies", String(n));
+      }
+      // POST so the current (possibly unsaved) form settings print exactly like the preview shows them.
+      const body = {layout, side, memberIds: [m.id], config: form.read()};
+      if (query.has("copies")) body.copies = Number(query.get("copies"));
+      const response = await fetch(`${API}/print-sheet`, {method: "POST", credentials: "same-origin", headers: {"content-type": "application/json", "x-requested-with": "kafil-admin"}, body: JSON.stringify(body)});
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "خطأ " + response.status);
+      const url = URL.createObjectURL(await response.blob());
+      const link = h("a", {href: url, download: `${m.slug}-${layout}-${side}.pdf`});
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      notify(msg, "ok", `تم إنشاء ورقة الطباعة (${response.headers.get("x-sheet-pages") || "?"} صفحة).`);
+    } catch (error) { notify(msg, "err", error.message); }
+    button.disabled = false;
+  }}, "تنزيل ورقة الطباعة");
+
+  const previewNode = h("div", {}, sideSelect, pane.node);
   return h("div", {class: "card"}, h("h2", {}, "الطباعة (PDF)"),
-    h("div", {class: "grid2"}, form, pane.node),
+    h("div", {class: "grid2"}, form, previewNode),
     h("div", {class: "actions"},
       run("حفظ لهذه البطاقة وإعادة إنشاء PDF", () => api("PUT", `/members/${m.id}/print`, {config: form.read()}), "btn primary"),
       run("استخدام الإعدادات الافتراضية", () => api("PUT", `/members/${m.id}/print`, {config: null})),
       run("إعادة إنشاء PDF", () => api("POST", `/members/${m.id}/pdf`)),
       h("button", {class: "btn", onclick: () => { const f = pane.node.querySelector("iframe"); if (f) { f.contentWindow.focus(); f.contentWindow.print(); } }}, "طباعة / PDF (المتصفح)")), msg,
+    h("div", {class: "card sheet-box"}, h("h2", {}, "أوراق الطباعة (قص وتجميع)"),
+      h("p", {class: "muted"}, "تُرتَّب البطاقات على الورقة مع علامات القص. عند اختيار الوجهين تأتي صفحة الوجه الأمامي ثم صفحة الوجه الخلفي بعكس الأعمدة لتناسب الطباعة على الوجهين. النسخ : تلقائي = ملء الورقة."),
+      h("div", {class: "row grow"}, layoutSelect, sideOut, copies, download)),
     h("p", {class: "muted"}, "الطباعة عبر المتصفح : اختر «حفظ بصيغة PDF» والهوامش «بلا» والمقياس 100%."),
     h("p", {class: "muted"}, m.print ? "لهذه البطاقة إعداد خاص بها." : "تتبع هذه البطاقة الإعداد الافتراضي."));
 }

@@ -7,39 +7,38 @@ const path = require("node:path");
 const {PDFDocument} = require("pdf-lib");
 const print = require("../server/print");
 const pdf = require("../server/pdf");
-const sheet = require("../server/print-sheet");
+const sheet = require("../server/sheet");
 const {Visits} = require("../server/visits");
 const {startApp, client, photoDataUrl, waitFor} = require("./helpers");
 
 const PT = 72 / 25.4;
-const config = {widthMm: 100, heightMm: 135, orientation: "portrait", fields: {}};
+const config = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {logo: true, role: true}};
 const member = {role: "رئيس اللجنة الإعلامية", fullName: "عضو الاختبار", expiresAt: "2100-01-01"};
 const publicUrl = "https://dehini.com/kafil/members/abcd1234/";
 
-test("reverse model contains only Arabic role and the original URL QR", async () => {
+test("reverse model contains only the logo and the Arabic role (plus decoration), at the card size", async () => {
   const model = print.makeBackModel({member, config, publicUrl});
   assert.equal(model.layout.fits, true, JSON.stringify(model.layout.issues));
-  assert.deepEqual(model.boxes.map(b => b.kind), ["text", "qr"]);
+  const kinds = new Set(model.boxes.map(b => b.kind));
+  assert.ok(kinds.has("logo") && kinds.has("text") && !kinds.has("qr") && !kinds.has("photo"));
   assert.equal(model.boxes.find(b => b.kind === "text").lines.join(" ").includes("رئيس"), true);
-  assert.equal(model.publicUrl, publicUrl);
   const output = await pdf.render(model);
   const file = await PDFDocument.load(output.pdf);
   assert.equal(file.getPageCount(), 1);
   const p = file.getPage(0);
   assert.ok(Math.abs(p.getWidth() / PT - 100) < 0.01);
-  assert.ok(Math.abs(p.getHeight() / PT - 135) < 0.01);
+  assert.ok(Math.abs(p.getHeight() / PT - 145) < 0.01);
 });
 
-test("duplex pages place the reverse behind its matching front", () => {
-  const one = sheet.sequence("a4-single", 1, "both");
-  assert.equal(one.length, 2);
-  assert.deepEqual(one.map(x => x.side), ["front", "back"]);
-  assert.equal(one[0].plan.slots[0].x, 12);
-  assert.equal(one[1].plan.slots[0].x, 98);
-  const four = sheet.sequence("a4-4up", 4, "both");
-  assert.deepEqual(four.map(x => x.side), ["front", "back"]);
-  assert.equal(four[0].plan.slots[0].index, four[1].plan.slots[0].index);
-  assert.deepEqual(sheet.parseRequest({layout:"a4-4up",memberIds:["00000000-0000-4000-8000-000000000001"],side:"both"}).side, "both");
+test("duplex pages place each back behind its matching front (mirrored across the page width)", () => {
+  const one = sheet.planSheet("single");
+  assert.equal(one.slots[0].x, 10);
+  assert.equal(one.backSlots[0].x, 100, "single card top-left -> its back is top-right after the flip");
+  assert.deepEqual(one.backMarks[0], {x1: 99.5, y1: 10, x2: 99.5 - one.markLength, y2: 10}, "back crop marks follow the back card");
+  const four = sheet.planSheet("a4-4up");
+  assert.deepEqual(four.backSlots.map(s => [s.x, s.y]), [[106.5, 2], [3.5, 2], [106.5, 150], [3.5, 150]]);
+  const two = sheet.planSheet("a5-2up");
+  assert.deepEqual(two.backSlots.map(s => s.x), [106.5, 3.5]);
 });
 
 test("local page view counter deduplicates for one hour without storing visitor details", () => {
@@ -86,6 +85,7 @@ test("reverse PDF and duplex print require admin authentication", async () => {
   const doc=await PDFDocument.load(Buffer.from(await back.arrayBuffer()));
   assert.equal(doc.getPageCount(),1);
   assert.ok(Math.abs(doc.getPage(0).getWidth()/PT - 100) < 0.01);
+  assert.ok(Math.abs(doc.getPage(0).getHeight()/PT - 145) < 0.01);
   const duplex=await admin.call("POST","/api/print-sheet",{layout:"a4-4up",memberIds:[id],side:"both"},{raw:true});
   assert.equal(duplex.status,200);
   assert.equal((await PDFDocument.load(Buffer.from(await duplex.arrayBuffer()))).getPageCount(),2);

@@ -7,15 +7,23 @@ const auth = require("../server/auth");
 const {createApp} = require("../server/app");
 
 const PASSWORD = "correct-horse-battery";
+// Starts the app on a random port. Without `dataDir` it owns a temp directory and removes it on close();
+// with `dataDir` (and `siteDir`) the caller owns the directories.
 async function startApp(extra = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-test-"));
-  const app = createApp({basePath: "/kafil", dataDir: path.join(dir, "data"), siteDir: path.join(dir, "site"), verifyTimeoutMs: 4000, verifyIntervalMs: 100, ...extra});
+  const owned = !extra.dataDir;
+  const dir = owned ? fs.mkdtempSync(path.join(os.tmpdir(), "kafil-test-")) : null;
+  const dirs = owned ? {dataDir: path.join(dir, "data"), siteDir: path.join(dir, "site")} : {};
+  const app = createApp({basePath: "/kafil", ...dirs, verifyTimeoutMs: 4000, verifyIntervalMs: 100, ...extra});
   await auth.addAdmin(app.store, {email: "admin@example.test", name: "Admin Test", password: PASSWORD});
   await new Promise(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   app.config.baseUrl = origin + "/kafil/";
   app.origin = origin;
-  app.dir = dir;
+  app.dir = dir || path.dirname(extra.dataDir);
+  if (owned) {
+    const close = app.close;
+    app.close = async () => { await close(); fs.rmSync(dir, {recursive: true, force: true}); };
+  }
   return app;
 }
 // Minimal HTTP client with a cookie jar.

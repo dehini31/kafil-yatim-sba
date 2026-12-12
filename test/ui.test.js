@@ -60,6 +60,47 @@ for (const [label, viewport] of [["mobile", {width: 360, height: 740}], ["deskto
     assert.match(qr.suggestedFilename(), /-qr\.png$/);
     const [pdf] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("link", {name: "تنزيل PDF"}).click()]);
     assert.match(pdf.suggestedFilename(), /\.pdf$/);
+    // print sheets: pick A4 2x2, both sides, download
+    await dialog.locator("select[name=layout]").selectOption("a4-4up");
+    await dialog.locator("select[name=side]").selectOption("both");
+    const [sheet] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click()]);
+    assert.match(sheet.suggestedFilename(), /-a4-4up-both\.pdf$/);
+    const sheetFile = path.join(app.dir, `sheet-${label}.pdf`);
+    await sheet.saveAs(sheetFile);
+    const sheetInfo = require("node:child_process").execFileSync("pdfinfo", [sheetFile]).toString();
+    assert.match(sheetInfo, /Pages:\s+2\b/, "one sheet of fronts + one of backs");
+    assert.match(sheetInfo, /Page size:\s+595\.\d+ x 841\.\d+ pts/, "A4 portrait");
+    // out-of-range copies are refused in the form itself, before any request
+    let requested = false;
+    page.on("request", request => { if (request.url().includes("sheet.pdf")) requested = true; });
+    await dialog.locator("input[name=copies]").fill("0");
+    await dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click();
+    await dialog.getByText("عدد النسخ : رقم صحيح بين 1 و400.").waitFor();
+    await dialog.locator("input[name=copies]").fill("401");
+    await dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click();
+    await dialog.getByText("عدد النسخ : رقم صحيح بين 1 و400.").waitFor();
+    assert.equal(requested, false, "no request sent for invalid copies");
+    await dialog.locator("input[name=copies]").fill("");
+    // unsaved size in the form is what the sheet uses (like the preview)
+    await dialog.locator("input[name=widthMm]").fill("90");
+    await dialog.locator("input[name=heightMm]").fill("130");
+    await dialog.locator("select[name=layout]").selectOption("card");
+    await dialog.locator("select[name=side]").selectOption("front");
+    const [custom] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click()]);
+    const customFile = path.join(app.dir, `custom-${label}.pdf`);
+    await custom.saveAs(customFile);
+    assert.match(require("node:child_process").execFileSync("pdfinfo", [customFile]).toString(), /Page size:\s+255\.1\d* x 368\.5\d* pts/, "90 x 130 mm");
+    // preview switches to the back side: logo + role only (no QR, no validity line)
+    await dialog.locator("select[aria-label='الوجه المعروض في المعاينة']").selectOption("back");
+    await page.waitForFunction(() => {
+      const doc = document.querySelector("dialog[data-detail] iframe")?.contentDocument;
+      return doc && doc.querySelector(".t") && !doc.getElementById("qr") && !doc.body.innerText.includes("صالحة إلى");
+    }, null, {timeout: 10000});
+    const backFrame = dialog.frameLocator("iframe");
+    assert.deepEqual(await backFrame.locator(".t").allInnerTexts(), ["مسؤول الإعلام"], "back shows only the role title");
+    assert.ok(await backFrame.locator(".c img").count() >= 1, "back shows the logo");
+    await dialog.locator("select[aria-label='الوجه المعروض في المعاينة']").selectOption("front");
+    await backFrame.locator("#qr").waitFor();
     if (shots) await page.screenshot({path: path.join(shots, `admin-${label}.png`), fullPage: false});
     if (label === "mobile") assert.ok(await noHorizontalScroll(page), "admin has no horizontal scroll at 360px");
     // change print size in the UI and see the preview resize

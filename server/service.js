@@ -5,6 +5,7 @@ const {id: newId, randomSlug, validSlug, validDate, statusOf, today, sha} = requ
 const photo = require("./photo");
 const site = require("./site");
 const print = require("./print");
+const sheets = require("./sheet");
 
 const fail = (status, message) => Object.assign(new Error(message), {status});
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -28,6 +29,20 @@ class Service {
     }
     store.save();
     if (store.migrated) this.publishAll(); // new default contacts reach every public page
+    if (store.printSizeChanged) this.rebuildStalePdfs(); // stored PDFs must not keep the old card size
+  }
+  // After the default card size changed, regenerate every ready PDF that follows the defaults (cards with their own size are left alone).
+  rebuildStalePdfs() {
+    const jobs = [];
+    for (const m of this.db.members) {
+      if (m.pdf.state !== "ready" || m.print || !m.verifiedUrl) continue;
+      const current = JSON.stringify(this.printConfig(m)), stored = JSON.stringify(m.pdf.config);
+      if (current === stored) continue;
+      m.pdf = {state: "building"};
+      jobs.push(m.id);
+    }
+    this.store.save();
+    this.staleRebuild = Promise.all(jobs.map(id => this.regeneratePdf(id).catch(error => console.error("rebuild", error))));
   }
 
   enqueue(task) {
@@ -243,12 +258,53 @@ class Service {
     this.store.save();
     return this.view(m);
   }
-  // Back side, generated on demand (never stored): role + the QR of the verified public URL only.
-  // Uses the configuration the stored front PDF was built with, so both sides have the same size.
+  // Print sheets: layout = card | single | a4-4up | a5-2up, side = front | back | both.
+  // One member => copies fill the sheet; several members => one card each (extra slots stay empty).
+  async sheetPdf({memberIds, layout = "single", side = "front", copies, config: override}, actor) {
+    if (typeof layout !== "string" || !Object.hasOwn(sheets.LAYOUTS, layout)) throw fail(422, "نمط الطباعة غير معروف.");
+    if (!sheets.SIDES.includes(side)) throw fail(422, "الوجه غير صالح.");
+    const ids = [...new Set(Array.isArray(memberIds) ? memberIds : [])];
+    if (!ids.length || ids.length > 200) throw fail(422, "اختر عضواً واحداً على الأقل.");
+    const members = ids.map(id => this.find(id));
+    for (const m of members) if (!m.verifiedUrl) throw fail(409, "يجب نشر البطاقة أولاً : " + m.fullName);
+    if (override != null && members.length !== 1) throw fail(422, "الإعداد المخصص يخص عضواً واحداً.");
+    // `config` = the print settings currently shown in the form (not necessarily saved yet), same as the preview.
+    const configs = members.map(m => override != null ? print.normalizeConfig(override, this.db.settings.printDefaults) : this.printConfig(m));
+    const sizes = configs.map(c => print.pageSize(c));
+    if (sizes.some(z => z.w !== sizes[0].w || z.h !== sizes[0].h)) throw fail(422, "مقاسات الطباعة مختلفة بين الأعضاء المختارين.");
+    const plan = sheets.planSheet(layout, {w: sizes[0].w, h: sizes[0].h});
+    let count = copies == null || copies === "" ? (members.length === 1 ? plan.perSheet : 1) : Number(copies);
+    if (!Number.isInteger(count) || count < 1 || count > sheets.MAX_CARDS_PER_REQUEST) throw fail(422, "عدد النسخ غير صالح.");
+    if (members.length * count > sheets.MAX_CARDS_PER_REQUEST) throw fail(422, `الحد الأقصى ${sheets.MAX_CARDS_PER_REQUEST} بطاقة في الطلب الواحد.`);
+    const cards = [];
+    members.forEach((m, i) => { for (let c = 0; c < count; c++) cards.push(i); });
+    // Only the requested side(s) are built; a photo is read from disk only when the front prints it.
+    const models = members.map((m, i) => ({
+      front: side === "back" ? null : print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, photoBuffer: configs[i].fields.photo ? this.photoBuffer(m) : null, side: "front"}),
+      back: side === "front" ? null : print.makeModel({member: m, config: configs[i], publicUrl: m.verifiedUrl, side: "back"})
+    }));
+    for (const [i, mm] of models.entries()) {
+      for (const model of [mm.front, mm.back]) {
+        if (model && !model.layout.fits) throw fail(422, members[i].fullName + " : " + model.layout.issues.filter(x => x.blocking).map(x => x.message).join(" "));
+      }
+    }
+    const pages = [];
+    for (let start = 0; start < cards.length; start += plan.perSheet) {
+      const chunk = cards.slice(start, start + plan.perSheet);
+      if (side !== "back") pages.push({pageMm: plan.page, marks: plan.marks, cards: chunk.map((mi, slot) => ({model: models[mi].front, x: plan.slots[slot].x, y: plan.slots[slot].y}))});
+      // back page: every back at the mirrored position, with its own crop marks
+      if (side !== "front") pages.push({pageMm: plan.page, marks: plan.backMarks, cards: chunk.map((mi, slot) => ({model: models[mi].back, x: plan.backSlots[slot].x, y: plan.backSlots[slot].y}))});
+    }
+    const pdf = await this.pdf.renderSheets(pages, sheets.MARKS);
+    this.store.audit(actor, "print.sheet", {layout, side, cards: cards.length});
+    this.store.save();
+    return {pdf, info: {layout, side, pages: pages.length, pageMm: plan.page, cardMm: plan.card, perSheet: plan.perSheet, cards: cards.length, markLengthMm: plan.markLength}};
+  }
+  // Back side as a single-card PDF, generated on demand (never stored): logo + role. Same size as the stored front.
   async backPdf(m) {
-    if (!m.verifiedUrl) throw fail(409, "البطاقة غير منشورة : رمز QR غير متاح.");
-    const config = m.pdf?.state === "ready" && m.pdf.config ? m.pdf.config : this.printConfig(m);
-    const model = print.makeBackModel({member: m, config, publicUrl: m.verifiedUrl});
+    if (!m.verifiedUrl) throw fail(409, "يجب نشر البطاقة أولاً.");
+    const config = m.pdf?.state === "ready" && m.pdf.config ? print.normalizeConfig(m.pdf.config, this.db.settings.printDefaults) : this.printConfig(m);
+    const model = print.makeModel({member: m, config, publicUrl: m.verifiedUrl, side: "back"});
     if (!model.layout.fits) throw fail(409, "لم يُنشأ الوجه الخلفي : " + model.layout.issues.filter(i => i.blocking).map(i => i.message).join(" "));
     return (await this.pdf.render(model)).pdf;
   }
@@ -261,7 +317,8 @@ class Service {
   }
 
   // Preview = the exact HTML document the PDF is printed from.
-  async preview({memberId, draft = {}, config}) {
+  async preview({memberId, draft = {}, config, side = "front"}) {
+    if (!["front", "back"].includes(side)) throw fail(422, "الوجه غير صالح.");
     let member, url;
     if (memberId) {
       const m = this.find(memberId);
@@ -273,7 +330,7 @@ class Service {
     }
     const cfg = print.normalizeConfig(config ?? (memberId ? member.print : null), this.db.settings.printDefaults);
     const image = draft.photo ? await photo.normalize(draft.photo) : memberId ? this.photoBuffer(this.find(memberId)) : null;
-    const model = print.makeModel({member, config: cfg, publicUrl: url, photoBuffer: image});
+    const model = print.makeModel({member, config: cfg, publicUrl: url, photoBuffer: image, side});
     const html = print.buildHtml(model);
     const layout = model.layout;
     const token = newId();

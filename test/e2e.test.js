@@ -2,11 +2,13 @@
 const {test, before, after} = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const {execFileSync} = require("node:child_process");
 const {PNG} = require("pngjs");
 const jsQR = require("jsqr");
 const {startApp, client, photoDataUrl, waitFor} = require("./helpers");
+const {Store} = require("../server/store");
 
 let app, api, photo;
 const created = {};
@@ -116,13 +118,13 @@ test("create and publish: URL, page, QR scan, initial PDF", async () => {
   assert.equal((await api.call("GET", "/api/members?status=active")).json.members.length, 1);
 });
 
-test("PDF 100 x 135 mm: real size, Arabic, QR decodable from the PDF", async () => {
+test("PDF 100 x 145 mm: real size, Arabic, QR decodable from the PDF", async () => {
   const pdf = await api.call("GET", `/api/members/${created.id}/card.pdf`, undefined, {raw: true});
   assert.equal(pdf.status, 200);
   const file = path.join(app.dir, "card.pdf");
   fs.writeFileSync(file, Buffer.from(await pdf.arrayBuffer()));
   const size = pdfSize(file);
-  assert.deepEqual([size.w, size.h, size.pages], [100, 135, 1]);
+  assert.deepEqual([size.w, size.h, size.pages], [100, 145, 1]);
   assert.equal(decodePdf(file), created.url, "QR decoded from the PDF at 300 dpi");
   assert.equal(decodePdf(file, 150), created.url, "still decodes at 150 dpi");
   assert.match(execFileSync("pdffonts", [file]).toString(), /Tajawal/);
@@ -315,7 +317,7 @@ test("recto layout: default prints role/expiry/QR only; name and photo are optio
   assert.ok(html.includes(member.role), "role is printed");
   assert.ok(!html.includes('class="ph"'), "no photo by default");
   assert.ok(!html.includes(member.fullName), "member name is not printed by default");
-  // everything on, long name and long role, still fits at 100 x 135
+  // everything on, long name and long role, still fits at 100 x 145
   const draft = {fullName: "عبد الرحمن محمد الأمين بن عبد القادر بوزيان الحسني التلمساني الوهراني", role: "أمين المال المكلف بالشؤون الاجتماعية والتنسيق مع المكاتب البلدية"};
   const full = await api.call("POST", "/api/print-preview", {memberId: created.id, draft, config: {fields: {photo: true, name: true, number: true}}});
   assert.equal(full.json.layout.fits, true, JSON.stringify(full.json.layout));
@@ -335,5 +337,86 @@ test("PDF works with a tiny photo (small Buffers are views on a shared pool)", a
     const model = print.makeModel({member: {fullName: "عضو", role: "عضو", expiresAt: "2099-01-01"}, config, publicUrl: "https://dehini.com/kafil/members/abc12345/", photoBuffer: Buffer.from(tiny)});
     const out = await pdf.render(model);
     assert.ok(out.pdf.length > 1000 && out.layout.fits);
+  }
+});
+
+
+test("older databases get the new default contacts once, then keep admin edits", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-mig-"));
+  try {
+    fs.writeFileSync(path.join(dir, "db.json"), JSON.stringify({settings: {contacts: {phone: "+213 1", whatsapp: "", facebook: "", instagram: "", email: "", maps: "", address: "", hours: "", nationalWebsite: "https://kafilyatim.dz/"},
+      publicFields: {photo: true, role: true, expiry: true, memberNumber: false}}}));
+    let store = new Store(dir);
+    assert.equal(store.migrated, true);
+    const c = store.db.settings.contacts;
+    assert.equal(c.phone, "+213 1", "existing value kept");
+    assert.equal(c.address, "شارع ناصري عبد القادر، رقم 40، سيدي ياسين");
+    assert.equal(c.facebook, "https://www.facebook.com/elyatim22/");
+    assert.match(c.nationalPhones, /0780 80 37 37/);
+    c.address = ""; store.save();               // admin clears it on purpose
+    store = new Store(dir);
+    assert.equal(store.migrated, false);
+    assert.equal(store.db.settings.contacts.address, "", "not refilled after the migration");
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("print size migration: the old 100 x 135 default becomes 100 x 145 once; later choices are kept", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-size-"));
+  try {
+    const old = {settings: {printVersion: 2, printDefaults: {widthMm: 100, heightMm: 135, orientation: "portrait", fields: {logo: true, association: true, office: true, photo: false, name: false, role: true, expiry: true, number: false, qr: true}}}};
+    fs.writeFileSync(path.join(dir, "db.json"), JSON.stringify(old));
+    let store = new Store(dir);
+    assert.equal(store.db.settings.printDefaults.heightMm, 145);
+    assert.equal(store.db.settings.printVersion, 3);
+    store.db.settings.printDefaults.heightMm = 135; store.save();   // admin chooses 135 again on purpose
+    store = new Store(dir);
+    assert.equal(store.db.settings.printDefaults.heightMm, 135, "not migrated again");
+    // a custom size is never touched
+    fs.writeFileSync(path.join(dir, "db.json"), JSON.stringify({settings: {printVersion: 2, printDefaults: {...old.settings.printDefaults, widthMm: 90, heightMm: 120}}}));
+    const custom = new Store(dir).db.settings.printDefaults;
+    assert.deepEqual([custom.widthMm, custom.heightMm], [90, 120]);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("after the default size migration, stored PDFs that follow the defaults are regenerated at the new size", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-rebuild-"));
+  const dirs = {dataDir: path.join(dir, "data"), siteDir: path.join(dir, "site")};
+  try {
+    const first = await startApp(dirs);
+    const c = client(first.origin);
+    await c.login();
+    const r = await c.call("POST", "/api/members", {fullName: "عضو (TEST)", role: "عضو", expiresAt: "2099-01-01", photo});
+    const id = r.json.member.id;
+    await waitFor(async () => (await c.call("GET", "/api/members/" + id)).json.member.pdf.state === "ready");
+    await first.close();
+    // simulate an installation from before the change: old default + a stored PDF made at 100 x 135
+    const dbFile = path.join(dirs.dataDir, "db.json");
+    const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+    db.settings.printVersion = 2;
+    db.settings.printDefaults.heightMm = 135;
+    const member = db.members.find(m => m.id === id);
+    member.pdf.config = {...member.pdf.config, heightMm: 135};
+    fs.writeFileSync(dbFile, JSON.stringify(db));
+    const again = await startApp(dirs);
+    try {
+      const stored = await waitFor(async () => {
+        const m = again.service.find(id);
+        return m.pdf.state === "ready" && m.pdf.config.heightMm === 145 ? m : null;
+      });
+      await again.service.staleRebuild;
+      assert.equal(stored.pdf.config.heightMm, 145);
+      const info = require("node:child_process").execFileSync("pdfinfo", [again.service.pdfFile(stored)]).toString();
+      assert.match(info, /Page size:\s+283\.4\d* x 411\.0\d* pts/, "stored PDF is 100 x 145 mm");
+    } finally {
+      // let the startup jobs (republish after migration, PDF rebuild) finish before the directory goes away
+      await Promise.allSettled([again.service.settingsJob, again.service.staleRebuild]);
+      await again.close();
+    }
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
   }
 });

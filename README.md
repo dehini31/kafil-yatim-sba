@@ -36,13 +36,36 @@ Imprimer un champ sur le PDF ne le rend pas public (réglages distincts). Attent
 
 L'interface d'administration et les messages du serveur sont en arabe (RTL) ; la ligne de commande (`cli.js`, assistant d'installation) et ce README restent en français. **Réglages → بيانات التواصل الرسمية** fixe les coordonnées affichées sur toutes les cartes : adresse du bureau, page Facebook (nom affiché + lien), téléphone, WhatsApp, e-mail, horaires (les champs vides sont masqués) et le bloc « المكتب الوطني للجمعية » (téléphones et e-mail nationaux, clairement présentés comme ne pas être les numéros du bureau de Sidi Bel Abbès). Valeurs initiales : adresse, nom de la page Facebook et contacts nationaux ; après mise à jour de l'application, les bases existantes reçoivent une fois ces valeurs dans leurs champs encore vides, puis les modifications de l'administrateur sont conservées.
 
+## Feuilles d'impression (recto, verso, plusieurs cartes par page)
+
+Carte standard **100 × 145 mm** (constantes dans `server/sheet.js`, avec les formats de page, marges, gouttières et repères de coupe). Verso : seulement le logo (grand, entouré de fins anneaux dorés) et le titre du poste en grand (المنصب داخل الجمعية) ; pas de QR ni d'autre texte.
+
+| Mode (`layout`) | Page | Disposition |
+| --- | --- | --- |
+| `card` | taille de la carte | une carte, sans repères (PDF enregistré, comportement historique) |
+| `single` | A4 portrait | une carte en haut à gauche (marge 10 mm), repères de coupe |
+| `a4-4up` | A4 portrait | 2 × 2 cartes, gouttière 3 mm, repères de coupe |
+| `a5-2up` | A5 paysage | 2 cartes côte à côte, gouttière 3 mm, repères de coupe |
+
+Face (`side`) : `front`, `back` ou `both` (recto puis verso page par page ; en recto-verso les colonnes du verso sont inversées pour l'impression sur les deux faces).
+
+- Fiche d'un adhérent → **أوراق الطباعة** : choisir le mode, la face, le nombre de copies (vide = remplir la feuille), **تنزيل ورقة الطباعة**. La liste déroulante de l'aperçu bascule recto/verso.
+- API : `GET /api/members/:id/sheet.pdf?layout=a4-4up&side=both&copies=4` ; plusieurs adhérents : `POST /api/print-sheet {"layout":"a5-2up","side":"both","memberIds":[…]}` (une carte par adhérent ; un seul adhérent = copies pour remplir la feuille). Pour un seul adhérent, `"config":{widthMm,heightMm,orientation,fields}` imprime avec les réglages du formulaire sans les enregistrer (c'est ce qu'envoie le bouton de l'admin, comme l'aperçu). Aperçu : `POST /api/print-preview {…, "side":"back"}`.
+- Sur A4 2 × 2 les marges de page sont de 2 à 3,5 mm : les repères y sont courts (0,75 mm) et la plupart des imprimantes ne couvrent pas les 3 premiers millimètres ; pour des repères plus visibles utiliser `single`.
+
+## Compteurs de visites et onglet « البطاقات والطباعة »
+
+- **Onglet « البطاقات والطباعة »** : liste des adhérents avec cases à cocher, choix du mode (`a4-4up`, `a5-2up`, `single`) et de la face, puis « تنزيل ورقة الطباعة للمحدد » (une carte par adhérent coché). Chaque ligne propose aussi l'aperçu et le téléchargement du recto et du verso (`GET /api/members/:id/card.pdf?side=back&inline=1`).
+- **Verso en recto-verso** : la carte est placée à la position symétrique sur la largeur de la page (`x' = largeur − x − carte`), y compris pour une carte seule en haut à gauche (son verso va en haut à droite) ; les repères de coupe suivent le verso.
+- **Compteurs de visites** (`GET /api/visits`) : pages publiques vues, comptées côté serveur sans cookie ni script, un visiteur par heure, sans conserver l'adresse IP ; sans compter les administrateurs ni les scans de QR. Disponible seulement quand le serveur sert lui-même le site public (`PUBLISHER=local`) ; pas avec GitHub Pages ni FTP.
+
 ## Fonctionnement
 
 « Créer et publier » : validation → enregistrement → URL `/members/<slug>/` (slug aléatoire de 8 caractères, stable, non devinable) → commit → **vérification** que l'URL affiche la carte (contenu et révision) → QR à partir du lien vérifié → PDF initial. États : Enregistrement, Publication en cours, Publiée, Échec. En cas d'échec la fiche reste ; « Relancer la publication » est idempotent (même slug, pas de doublon ; un commit sans changement est ignoré). Le délai de GitHub Pages est d'environ 1 à 2 minutes.
 
 - Modifier nom / poste / photo / expiration, renouveler, désactiver, réactiver : l'URL et le QR ne changent jamais. Une carte expirée ou désactivée reste en ligne avec un statut clair.
 - Le QR encode uniquement l'URL publique (correction d'erreurs M, marge de 4 modules).
-- PDF : 100 × 135 mm par défaut ; largeur, hauteur, orientation et champs réglables, par défaut (Réglages) ou par carte. Le recto reprend le modèle de l'association (logo, association, bureau, QR, poste, « صالحة إلى » + date ; photo et nom en option). **Le PDF est dessiné directement (texte arabe vectoriel, QR vectoriel) : aucun navigateur n'est nécessaire, il fonctionne sur tout hébergement Node.** L'aperçu et le PDF sortent du même modèle de mise en page. Le serveur bloque la génération et explique pourquoi si le contenu ne tient pas (le texte se réduit d'abord automatiquement) ou si le QR serait trop petit (module < 0,33 mm).
+- PDF : 100 × 145 mm par défaut ; largeur, hauteur, orientation et champs réglables, par défaut (Réglages) ou par carte. Le recto reprend le modèle de l'association (logo, association, bureau, QR, poste, « صالحة إلى » + date ; photo et nom en option). **Le PDF est dessiné directement (texte arabe vectoriel, QR vectoriel) : aucun navigateur n'est nécessaire, il fonctionne sur tout hébergement Node.** L'aperçu et le PDF sortent du même modèle de mise en page. Le serveur bloque la génération et explique pourquoi si le contenu ne tient pas (le texte se réduit d'abord automatiquement) ou si le QR serait trop petit (module < 0,33 mm).
 
 ## Configuration
 

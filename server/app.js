@@ -8,7 +8,7 @@ const auth = require("./auth");
 const {Service} = require("./service");
 const pdf = require("./pdf");
 const qr = require("./qr");
-const printSheet = require("./print-sheet");
+const sheets = require("./sheet");
 const {Visits} = require("./visits");
 
 const MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -86,26 +86,15 @@ function createApp(options = {}) {
     if (route === "/members" && method === "GET") return json(res, 200, {members: service.list({q: url.searchParams.get("q"), status: url.searchParams.get("status")})});
     if (route === "/members" && method === "POST") return json(res, 202, {member: await service.create(await body(req), actor)});
     if (route === "/print-preview" && method === "POST") return json(res, 200, await service.preview(await body(req)));
+    // GET: the available print modes (labels come from server/sheet.js, the single source of truth).
     if (route === "/print-sheet" && method === "GET") {
-      return json(res, 200, {layouts: Object.entries(printSheet.LAYOUTS).map(([id, l]) => ({id, label: l.label, perPage: l.cols * l.rows})),
-        maxMembers: printSheet.MAX_MEMBERS, card: printSheet.CARD});
+      return json(res, 200, {layouts: Object.entries(sheets.LAYOUTS).map(([id, l]) => ({id, label: l.label, perPage: l.cols * l.rows})),
+        sides: sheets.SIDES, maxMembers: 200, maxCards: sheets.MAX_CARDS_PER_REQUEST, card: {w: sheets.CARD.widthMm, h: sheets.CARD.heightMm}});
     }
-    // POST (CSRF-guarded) with the selected ids; the response is the PDF itself, nothing is stored server-side.
+    // POST (CSRF-guarded): {layout, side, memberIds, copies?, config?} -> the PDF itself, nothing is stored server-side.
     if (route === "/print-sheet" && method === "POST") {
-      const {layout, memberIds, side} = printSheet.parseRequest(await body(req));
-      const members = memberIds.map(id => service.db.members.find(x => x.id === id));
-      if (members.some(x => !x)) return json(res, 404, {error: "بطاقة غير موجودة في التحديد."});
-      // Front needs the stored, ready PDF; back needs the verified public URL (its QR). "both" needs both.
-      const notReady = members.filter(x => (side !== "back" && (x.pdf?.state !== "ready" || !fs.existsSync(service.pdfFile(x))))
-        || (side !== "front" && !x.verifiedUrl));
-      if (notReady.length) return json(res, 409, {error: "ملف PDF غير جاهز لـ : " + notReady.map(x => x.fullName).join("، "), notReady: notReady.map(x => x.id)});
-      const cards = [];
-      for (const x of members) {
-        cards.push({label: x.fullName, bytes: side === "back" ? null : fs.readFileSync(service.pdfFile(x)), back: side === "front" ? null : await service.backPdf(x)});
-      }
-      const sheet = await printSheet.buildPrintSheet(layout, cards, {side});
-      const name = side === "front" ? `cards-${layout}.pdf` : `cards-${layout}-${side}.pdf`;
-      return send(res, 200, sheet, {"content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"`});
+      const {pdf, info} = await service.sheetPdf(await body(req), actor);
+      return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="sheet-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages)});
     }
     // Read-only public page view counts (never QR scans). Only measurable when this server serves the public pages.
     if (route === "/visits" && method === "GET") {
@@ -142,6 +131,11 @@ function createApp(options = {}) {
       if (action === "qr.svg" && method === "GET") {
         if (!member.verifiedUrl) return json(res, 409, {error: "البطاقة غير منشورة : رمز QR غير متاح."});
         return send(res, 200, qr.svg(member.verifiedUrl), {"content-type": "image/svg+xml", "content-disposition": `attachment; filename="${member.slug}-qr.svg"`});
+      }
+      if (action === "sheet.pdf" && method === "GET") {
+        const q = Object.fromEntries(url.searchParams);
+        const {pdf, info} = await service.sheetPdf({memberIds: [id], layout: q.layout || "single", side: q.side || "front", copies: q.copies}, actor);
+        return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="${member.slug}-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages)});
       }
       if (action === "card.pdf" && method === "GET") {
         // ?side=back -> reverse side (role + same QR), generated on demand; ?inline=1 -> open in the browser (preview).
