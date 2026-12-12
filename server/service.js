@@ -246,14 +246,16 @@ class Service {
   }
   // Print sheets: layout = card | single | a4-4up | a5-2up, side = front | back | both.
   // One member => copies fill the sheet; several members => one card each (extra slots stay empty).
-  async sheetPdf({memberIds, layout = "single", side = "front", copies}, actor) {
+  async sheetPdf({memberIds, layout = "single", side = "front", copies, config: override}, actor) {
     if (!sheets.LAYOUTS[layout]) throw fail(422, "نمط الطباعة غير معروف.");
     if (!sheets.SIDES.includes(side)) throw fail(422, "الوجه غير صالح.");
     const ids = [...new Set(Array.isArray(memberIds) ? memberIds : [])];
     if (!ids.length || ids.length > 200) throw fail(422, "اختر عضواً واحداً على الأقل.");
     const members = ids.map(id => this.find(id));
     for (const m of members) if (!m.verifiedUrl) throw fail(409, "يجب نشر البطاقة أولاً : " + m.fullName);
-    const configs = members.map(m => this.printConfig(m));
+    if (override != null && members.length !== 1) throw fail(422, "الإعداد المخصص يخص عضواً واحداً.");
+    // `config` = the print settings currently shown in the form (not necessarily saved yet), same as the preview.
+    const configs = members.map(m => override != null ? print.normalizeConfig(override, this.db.settings.printDefaults) : this.printConfig(m));
     const sizes = configs.map(c => print.pageSize(c));
     if (sizes.some(z => z.w !== sizes[0].w || z.h !== sizes[0].h)) throw fail(422, "مقاسات الطباعة مختلفة بين الأعضاء المختارين.");
     const plan = sheets.planSheet(layout, {w: sizes[0].w, h: sizes[0].h});

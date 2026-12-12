@@ -124,8 +124,8 @@ function layoutBack({member, config, publicUrl, size}) {
   const faces = loadFaces();
   const left = (3.2 + 0.4 + 2.4) * u, top = (3.2 + 0.4 + 3.5) * u;
   const cw = w - 2 * left, ch = h - 2 * top;
-  const showLogo = config.fields.logo !== false;
-  const role = config.fields.role !== false && member.role ? String(member.role) : "";
+  const showLogo = !!config.fields.logo; // opt-in, like the front
+  const role = config.fields.role && member.role ? String(member.role) : "";
   const orn = BACK.ornamentU;
   const issues = [];
   // Landscape: role on the left, logo on the right (same side logic as the front); portrait: one centred stack.
@@ -151,7 +151,7 @@ function layoutBack({member, config, publicUrl, size}) {
     const room = Math.min(cx - inner.l, inner.r - cx, cy - inner.t, inner.b - cy) - 1.2 * u;
     BACK.ringGapsU.forEach((gapU, i) => {
       const r = logoD / 2 + gapU * u * (logoD / (BACK.logoU * u));
-      if (r <= room || i === 0) boxes.push({kind: "ring", cx, cy, r, width: BACK.ringStrokeU * u * (i === 0 ? 1.6 : 1), opacity: BACK.ringOpacity[i]});
+      if (r <= room) boxes.push({kind: "ring", cx, cy, r, width: BACK.ringStrokeU * u * (i === 0 ? 1.6 : 1), opacity: BACK.ringOpacity[i]});
     });
   };
   const free = Math.max(0, ch - built.total);

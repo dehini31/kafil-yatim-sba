@@ -303,7 +303,10 @@ function printPanel(dialog, m) {
         if (!Number.isInteger(n) || n < 1 || n > 400) throw new Error("عدد النسخ : رقم صحيح بين 1 و400.");
         query.set("copies", String(n));
       }
-      const response = await fetch(`${API}/members/${m.id}/sheet.pdf?${query}`, {credentials: "same-origin", headers: {"x-requested-with": "kafil-admin"}});
+      // POST so the current (possibly unsaved) form settings print exactly like the preview shows them.
+      const body = {layout, side, memberIds: [m.id], config: form.read()};
+      if (query.has("copies")) body.copies = Number(query.get("copies"));
+      const response = await fetch(`${API}/print-sheet`, {method: "POST", credentials: "same-origin", headers: {"content-type": "application/json", "x-requested-with": "kafil-admin"}, body: JSON.stringify(body)});
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "خطأ " + response.status);
       const url = URL.createObjectURL(await response.blob());
       const link = h("a", {href: url, download: `${m.slug}-${layout}-${side}.pdf`});

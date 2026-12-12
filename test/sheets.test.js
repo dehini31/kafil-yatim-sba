@@ -141,6 +141,20 @@ test("back side model: only the logo and the role title (plus decoration), no QR
   assert.ok(long.layout.fits && long.boxes.find(b => b.kind === "text").lines.length >= 2);
 });
 
+test("back side: opt-in fields like the front, and every ring stays inside the frame at any size", () => {
+  const bare = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {}};
+  const empty = print.makeModel({member: {role: "مسؤول"}, config: bare, publicUrl: "https://x.test/", side: "back"});
+  assert.equal(empty.boxes.some(b => b.kind === "logo" || b.kind === "text"), false, "missing fields are off, as on the front");
+  for (const [w, h, o] of [[100, 145, "portrait"], [60, 60, "portrait"], [50, 70, "portrait"], [145, 100, "landscape"], [80, 50, "landscape"], [300, 300, "portrait"]]) {
+    const cfg = print.normalizeConfig({widthMm: w, heightMm: h, orientation: o, fields: {logo: true, role: true}}, bare);
+    const model = print.makeModel({member: {role: "مسؤول الإعلام"}, config: cfg, publicUrl: "https://x.test/", side: "back"});
+    const f = model.frame;
+    for (const r of model.boxes.filter(b => b.kind === "ring")) {
+      assert.ok(r.cx - r.r >= f.x && r.cx + r.r <= f.x + f.w && r.cy - r.r >= f.y && r.cy + r.r <= f.y + f.h, `ring inside frame at ${w}x${h} ${o}`);
+    }
+  }
+});
+
 test("back side honours the role field", () => {
   const config = print.normalizeConfig({fields: {role: false}}, {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {logo: true, role: true}});
   const model = print.makeModel({member: {role: "مسؤول الإعلام"}, config, publicUrl: "https://x.test/", side: "back"});
@@ -218,6 +232,7 @@ test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => 
   const white = ([r, g, b]) => r > 235 && g > 235 && b > 235;
   for (const c of backs) {
     const logo = c.model.boxes.find(b => b.kind === "logo");
+    // diagonal offsets: f = 0.3 -> 0.42 d from the centre (inside the 0.5 d disc), f = 0.49 -> 0.69 d (outside it)
     const at = f => px(back, Math.round((c.x + logo.x + logo.d / 2 + f * logo.d) * PXMM), Math.round((c.y + logo.y + logo.d / 2 + f * logo.d) * PXMM));
     assert.ok(white(at(-0.3)), "inside the disc (near its edge) is white");
     assert.ok(!white(at(-0.49)), "outside the disc is not white");
@@ -246,6 +261,20 @@ test("sheet API validation and authorisation", async () => {
   await api.call("PUT", `/api/members/${B.id}/print`, {config: {widthMm: 120, heightMm: 145}});
   assert.equal((await api.call("POST", "/api/print-sheet", {layout: "a5-2up", memberIds: [B.id]})).status, 422);
   await api.call("PUT", `/api/members/${B.id}/print`, {config: null});
+});
+
+test("sheet download uses the print settings sent with the request (unsaved form values)", async () => {
+  assert.equal(A.print, null, "nothing saved for this card");
+  const r = await api.call("POST", "/api/print-sheet", {layout: "card", side: "front", memberIds: [A.id], config: {widthMm: 90, heightMm: 130}}, {raw: true});
+  assert.equal(r.status, 200);
+  assert.deepEqual(pageInfo(Buffer.from(await r.arrayBuffer()), "override"), {pages: 1, sizes: [[90, 130]]});
+  const saved = (await api.call("GET", "/api/members/" + A.id)).json.member;
+  assert.equal(saved.print, null, "the request did not save anything");
+  // without `config` the saved/default settings apply
+  const plain = await api.call("POST", "/api/print-sheet", {layout: "card", side: "front", memberIds: [A.id]}, {raw: true});
+  assert.deepEqual(pageInfo(Buffer.from(await plain.arrayBuffer()), "plain").sizes, [[100, 145]]);
+  assert.equal((await api.call("POST", "/api/print-sheet", {layout: "card", memberIds: [A.id], config: {widthMm: 5, heightMm: 5}})).status, 422);
+  assert.equal((await api.call("POST", "/api/print-sheet", {layout: "card", memberIds: [A.id, B.id], config: {widthMm: 90, heightMm: 130}})).status, 422);
 });
 
 test("preview can show the back side", async () => {

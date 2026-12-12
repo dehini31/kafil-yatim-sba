@@ -75,6 +75,15 @@ for (const [label, viewport] of [["mobile", {width: 360, height: 740}], ["deskto
     await dialog.getByText("عدد النسخ : رقم صحيح بين 1 و400.").waitFor();
     assert.equal(requested, false, "no request sent for invalid copies");
     await dialog.locator("input[name=copies]").fill("");
+    // unsaved size in the form is what the sheet uses (like the preview)
+    await dialog.locator("input[name=widthMm]").fill("90");
+    await dialog.locator("input[name=heightMm]").fill("130");
+    await dialog.locator("select[name=layout]").selectOption("card");
+    await dialog.locator("select[name=side]").selectOption("front");
+    const [custom] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", {name: "تنزيل ورقة الطباعة"}).click()]);
+    const customFile = path.join(app.dir, `custom-${label}.pdf`);
+    await custom.saveAs(customFile);
+    assert.match(require("node:child_process").execFileSync("pdfinfo", [customFile]).toString(), /Page size:\s+255\.1\d* x 368\.5\d* pts/, "90 x 130 mm");
     // preview switches to the back side: logo + role only (no QR, no validity line)
     await dialog.locator("select[aria-label='الوجه المعروض في المعاينة']").selectOption("back");
     await page.waitForFunction(() => {
