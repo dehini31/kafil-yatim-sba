@@ -103,8 +103,11 @@ function layoutCard({member, config, publicUrl, photoBuffer, size}) {
   const regionLeft = left;
   const cx = landscape ? regionLeft + mainW / 2 : left + cw / 2;
   const free = Math.max(0, ch - built.groups.reduce((s, g) => s + g.h, 0) - built.gapBetween * Math.max(built.groups.length - 1, 0));
-  const edge = free / (built.groups.length + 1);
-  let y = top + edge;
+  // The header (logo plate) is pinned near the top frame, at the same height as on the back; the groups below
+  // share the remaining space evenly. Without a header group everything is spread evenly as before.
+  const pinned = built.groups[0] && built.groups[0].name === "head";
+  const edge = free / (pinned ? built.groups.length : built.groups.length + 1);
+  let y = top + (pinned ? 0 : edge);
   const place = (it, ity) => {
     if (it.kind === "text") {
       boxes.push({kind: "text", cx, y: ity, lines: it.lines, size: it.size, lh: it.lh, bold: it.bold, color: it.color, w: mainW});
@@ -157,7 +160,17 @@ function layoutBack({member, config, publicUrl, size}) {
   if (!built.fits) issues.push({code: "overflow", blocking: true, message: "المحتوى المختار لا يتسع في هذا المقاس : كبّر البطاقة أو عطّل بعض الحقول."});
   const boxes = [];
   const cx = left + cw / 2;
-  let y = top + Math.max(0, ch - built.total) / 2;
+  // The logo plate sits at the same height as on the front (just under the frame); the ornament and the role
+  // are centred in the space below it. Without a plate the stack is centred as a whole.
+  const plate = built.items[0] && built.items[0].kind === "banner" ? built.items[0] : null;
+  let y;
+  if (plate) {
+    const rest = built.total - plate.h - built.gap, avail = ch - plate.h - built.gap;
+    y = top; // placed first below; afterwards y jumps to the centred block
+    built.restStart = top + plate.h + built.gap + Math.max(0, avail - rest) / 2;
+  } else {
+    y = top + Math.max(0, ch - built.total) / 2;
+  }
   for (const it of built.items) {
     if (it.kind === "banner") {
       boxes.push(bannerBox(it, cx, y));
@@ -168,7 +181,7 @@ function layoutBack({member, config, publicUrl, size}) {
     } else {
       boxes.push({kind: "text", cx, y, lines: it.lines, size: it.size, lh: it.lh, bold: true, color: WHITE, w: cw});
     }
-    y += it.h + built.gap;
+    y = it === plate ? built.restStart : y + it.h + built.gap;
   }
   return {
     w, h, u, k, landscape, boxes, issues, faces, publicUrl, side: "back", title: "بطاقة عضو · الوجه الخلفي",

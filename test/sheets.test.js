@@ -167,6 +167,23 @@ test("the banner constant matches assets/logo-wide.jpg, and the logo replaces th
   }
 });
 
+test("the logo plate sits just under the frame, at the same height on the front and on the back", () => {
+  const base = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {}};
+  const config = print.normalizeConfig({fields: {logo: true, role: true, expiry: true, qr: true, photo: true, name: true}}, base);
+  const member = {fullName: "عبد الرحمن محمد الأمين", role: "مسؤول الإعلام", expiresAt: "2099-01-01"};
+  for (const [w, h] of [[100, 145], [120, 160], [90, 130]]) {
+    const cfg = print.normalizeConfig({widthMm: w, heightMm: h, fields: config.fields}, base);
+    const front = print.makeModel({member, config: cfg, publicUrl: "https://x.test/"});
+    const back = print.makeModel({member, config: cfg, publicUrl: "https://x.test/", side: "back"});
+    const f = front.boxes.find(b => b.kind === "banner"), b = back.boxes.find(x => x.kind === "banner");
+    assert.ok(Math.abs(f.y - b.y) < 1e-6, `same plate height on both sides at ${w}x${h}`);
+    const frameInner = front.frame.y + front.frame.bw;
+    assert.ok(f.y - frameInner < 5 * front.u, `plate hugs the top frame (${(f.y - frameInner).toFixed(1)} mm) at ${w}x${h}`);
+    // nothing overlaps the plate and the rest of the front stays below it
+    for (const box of front.boxes.filter(x => x !== f)) assert.ok((box.y ?? box.cy - box.r) >= f.y + f.h - 1e-6, `${box.kind} below the plate`);
+  }
+});
+
 test("back side: opt-in fields like the front", () => {
   const bare = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {}};
   const empty = print.makeModel({member: {role: "مسؤول"}, config: bare, publicUrl: "https://x.test/", side: "back"});
