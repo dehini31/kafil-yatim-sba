@@ -420,3 +420,50 @@ test("after the default size migration, stored PDFs that follow the defaults are
     fs.rmSync(dir, {recursive: true, force: true});
   }
 });
+
+
+test("stored PDFs made with an older look (logo / layout) are rebuilt automatically at start", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kafil-look-"));
+  const dirs = {dataDir: path.join(dir, "data"), siteDir: path.join(dir, "site")};
+  try {
+    const first = await startApp(dirs);
+    const c = client(first.origin);
+    await c.login();
+    const r = await c.call("POST", "/api/members", {fullName: "عضو (TEST)", role: "عضو", expiresAt: "2099-01-01", photo});
+    const id = r.json.member.id;
+    const ready = await waitFor(async () => { const m = (await c.call("GET", "/api/members/" + id)).json.member; return m.pdf.state === "ready" ? m : null; });
+    assert.match(ready.pdf.render, /^[0-9a-f]{12}$/, "the look fingerprint is recorded with the PDF");
+    await first.close();
+    // an installation from before the new logo: PDF carries another fingerprint (or none at all)
+    const dbFile = path.join(dirs.dataDir, "db.json");
+    const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+    const stale = db.members.find(m => m.id === id);
+    stale.pdf.render = "old-look-0000";
+    stale.pdf.generatedAt = "2020-01-01T00:00:00.000Z";
+    fs.writeFileSync(dbFile, JSON.stringify(db));
+    const again = await startApp(dirs);
+    try {
+      await again.service.staleRebuild;
+      const m = again.service.find(id);
+      assert.equal(m.pdf.state, "ready");
+      assert.equal(m.pdf.render, ready.pdf.render, "rebuilt with the current look");
+      assert.ok(m.pdf.generatedAt > "2021", "regenerated");
+      // nothing stale -> nothing rebuilt on the next start
+      await again.close();
+      const third = await startApp(dirs);
+      try {
+        const before = third.service.find(id).pdf.generatedAt;
+        await third.service.staleRebuild;
+        assert.equal(third.service.find(id).pdf.generatedAt, before, "up-to-date PDFs are left alone");
+      } finally {
+        await Promise.allSettled([third.service.settingsJob, third.service.staleRebuild]);
+        await third.close();
+      }
+    } finally {
+      await Promise.allSettled([again.service.settingsJob, again.service.staleRebuild]);
+      await again.close().catch(() => {});
+    }
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});

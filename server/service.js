@@ -29,15 +29,27 @@ class Service {
     }
     store.save();
     if (store.migrated) this.publishAll(); // new default contacts reach every public page
-    if (store.printSizeChanged) this.rebuildStalePdfs(); // stored PDFs must not keep the old card size
+    // stored PDFs must not keep an old card size or an old logo (checked at every start; cheap when nothing is stale)
+    this.rebuildStalePdfs();
+  }
+  // Fingerprint of everything that decides how a card looks (artwork + layout + drawing code).
+  // A stored PDF made with another fingerprint is stale and is rebuilt at the next start.
+  get renderHash() {
+    if (!this._renderHash) {
+      const files = [["assets", "logo.jpg"], ["server", "card.js"], ["server", "pdf.js"]];
+      this._renderHash = sha(Buffer.concat(files.map(f => fs.readFileSync(path.join(__dirname, "..", ...f)))), 12);
+    }
+    return this._renderHash;
   }
   // After the default card size changed, regenerate every ready PDF that follows the defaults (cards with their own size are left alone).
   rebuildStalePdfs() {
     const jobs = [];
     for (const m of this.db.members) {
-      if (m.pdf.state !== "ready" || m.print || !m.verifiedUrl) continue;
-      const current = JSON.stringify(this.printConfig(m)), stored = JSON.stringify(m.pdf.config);
-      if (current === stored) continue;
+      if (m.pdf.state !== "ready" || !m.verifiedUrl) continue;
+      // size: only cards that follow the defaults (a card with its own size is left alone)
+      const sizeStale = this.store.printSizeChanged && !m.print && JSON.stringify(this.printConfig(m)) !== JSON.stringify(m.pdf.config);
+      const lookStale = m.pdf.render !== this.renderHash; // PDFs made before this was tracked have no fingerprint: rebuilt once
+      if (!sizeStale && !lookStale) continue;
       m.pdf = {state: "building"};
       jobs.push(m.id);
     }
@@ -249,7 +261,7 @@ class Service {
         m.pdf = {state: "blocked", issues: layout.issues, config};
       } else {
         fs.writeFileSync(this.pdfFile(m), pdf);
-        m.pdf = {state: "ready", generatedAt: new Date().toISOString(), issues: layout.issues, config, bytes: pdf.length, qrMm: layout.qrMm, moduleMm: layout.moduleMm};
+        m.pdf = {state: "ready", generatedAt: new Date().toISOString(), issues: layout.issues, config, bytes: pdf.length, qrMm: layout.qrMm, moduleMm: layout.moduleMm, render: this.renderHash};
       }
       if (actor) this.store.audit(actor, "member.pdf", {member: m.id});
     } catch (error) {
