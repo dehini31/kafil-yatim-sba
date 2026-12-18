@@ -44,14 +44,12 @@ function element(tag, text, className) {
 function brand(tag) {
   const wrapper = element(tag, "", "brand");
   if (tag === "a") wrapper.href = siteRoot.href;
-  const logo = element("img");
-  logo.src = new URL("assets/logo.jpg", siteRoot).href;
-  logo.alt = "";
-  logo.width = 54;
-  logo.height = 54;
-  const label = element("span");
-  label.append(element("strong", association), element("small", region));
-  wrapper.append(logo, label);
+  const logo = element("img", "", "wide");
+  logo.src = new URL("assets/logo-wide.png", siteRoot).href;
+  logo.alt = association + " · " + region;
+  logo.width = 219;
+  logo.height = 64;
+  wrapper.append(logo);
   return wrapper;
 }
 

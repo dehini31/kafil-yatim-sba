@@ -36,7 +36,7 @@ class Service {
   // A stored PDF made with another fingerprint is stale and is rebuilt at the next start.
   get renderHash() {
     if (!this._renderHash) {
-      const files = [["assets", "logo.jpg"], ["server", "card.js"], ["server", "pdf.js"]];
+      const files = [["assets", "logo.jpg"], ["assets", "logo-wide.jpg"], ["server", "card.js"], ["server", "pdf.js"]];
       this._renderHash = sha(Buffer.concat(files.map(f => fs.readFileSync(path.join(__dirname, "..", ...f)))), 12);
     }
     return this._renderHash;

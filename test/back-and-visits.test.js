@@ -16,11 +16,11 @@ const config = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {l
 const member = {role: "رئيس اللجنة الإعلامية", fullName: "عضو الاختبار", expiresAt: "2100-01-01"};
 const publicUrl = "https://dehini.com/kafil/members/abcd1234/";
 
-test("reverse model contains only the logo and the Arabic role (plus decoration), at the card size", async () => {
+test("reverse model contains only the wide logo and the Arabic role (plus ornament), at the card size", async () => {
   const model = print.makeBackModel({member, config, publicUrl});
   assert.equal(model.layout.fits, true, JSON.stringify(model.layout.issues));
   const kinds = new Set(model.boxes.map(b => b.kind));
-  assert.ok(kinds.has("logo") && kinds.has("text") && !kinds.has("qr") && !kinds.has("photo"));
+  assert.ok(kinds.has("banner") && kinds.has("text") && !kinds.has("qr") && !kinds.has("photo"));
   assert.equal(model.boxes.find(b => b.kind === "text").lines.join(" ").includes("رئيس"), true);
   const output = await pdf.render(model);
   const file = await PDFDocument.load(output.pdf);
