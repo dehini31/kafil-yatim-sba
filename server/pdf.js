@@ -26,12 +26,14 @@ async function createContext(doc, faces) {
   const own = buffer => Uint8Array.from(buffer);
   const regular = await doc.embedFont(faces.regular.bytes, {subset: false});
   const bold = await doc.embedFont(faces.bold.bytes, {subset: false});
-  const logo = await doc.embedJpg(own(fs.readFileSync(path.join(root, "assets/logo.jpg"))));
+  // Images are embedded on first use only (a card without a banner / photo fallback carries no unused image).
+  const lazy = file => { let promise; return () => promise ||= doc.embedJpg(own(fs.readFileSync(path.join(root, "assets", file)))); };
+  const logo = lazy("logo.jpg"), wide = lazy("logo-wide.jpg");
   const photos = new WeakMap(); // by Buffer object: the same member's photo is embedded once, different photos never collide
   return {
-    fonts: {regular, bold}, logo,
+    fonts: {regular, bold}, logo, wide,
     photo: async buffer => {
-      if (!buffer) return logo;
+      if (!buffer) return logo();
       if (!photos.has(buffer)) photos.set(buffer, await doc.embedJpg(own(buffer)));
       return photos.get(buffer);
     }
@@ -43,7 +45,6 @@ async function drawCard(page, ctx, model, ox = 0, oy = 0) {
   const H = page.getHeight();
   const X = mm => (ox + mm) * PT, Y = mm => H - (oy + mm) * PT;
   const keys = {regular: page.node.newFontDictionary(ctx.fonts.regular.name, ctx.fonts.regular.ref), bold: page.node.newFontDictionary(ctx.fonts.bold.name, ctx.fonts.bold.ref)};
-  const logo = ctx.logo;
 
   page.drawRectangle({x: X(0), y: Y(model.h), width: model.w * PT, height: model.h * PT, color: color(GREEN)});
 
@@ -73,13 +74,14 @@ async function drawCard(page, ctx, model, ox = 0, oy = 0) {
         ops.push(endText());
         page.pushOperators(...ops);
       });
-    } else if (b.kind === "logo") {
-      const cx = X(b.x + b.d / 2), cy = Y(b.y + b.d / 2), rr = b.d * PT / 2;
-      page.drawCircle({x: cx, y: cy, size: rr, color: color("#ffffff")});
-      const side = b.d * (1 - 1.2 / 19) * PT;
-      page.pushOperators(pushGraphicsState(), ...circleOps(cx, cy, rr), clip(), endPath());
-      page.drawImage(logo, {x: cx - side / 2, y: cy - side / 2, width: side, height: side});
-      page.pushOperators(popGraphicsState());
+    } else if (b.kind === "banner") {
+      // white plate with rounded corners, the wide logo inside
+      const x0 = X(b.x), x1 = X(b.x + b.w), r = b.r * PT;
+      const y0 = (oy + b.y) * PT, y1 = (oy + b.y + b.h) * PT; // drawSvgPath is y-down from {y: H}, like the frame path above
+      page.drawSvgPath(`M ${x0 + r} ${y0} H ${x1 - r} A ${r} ${r} 0 0 1 ${x1} ${y0 + r} V ${y1 - r} A ${r} ${r} 0 0 1 ${x1 - r} ${y1} H ${x0 + r} A ${r} ${r} 0 0 1 ${x0} ${y1 - r} V ${y0 + r} A ${r} ${r} 0 0 1 ${x0 + r} ${y0} Z`,
+        {x: 0, y: H, color: color("#ffffff"), borderWidth: 0});
+      const image = await ctx.wide();
+      page.drawImage(image, {x: X(b.img.x), y: Y(b.img.y + b.img.h), width: b.img.w * PT, height: b.img.h * PT});
     } else if (b.kind === "photo") {
       const photo = await ctx.photo(model.photoBuffer); // embedded only when a photo is actually drawn
       const cx = X(b.x + b.d / 2), cy = Y(b.y + b.d / 2), R = b.d * PT / 2, bw = b.d * 0.7 / 24 * PT;
@@ -91,8 +93,6 @@ async function drawCard(page, ctx, model, ox = 0, oy = 0) {
       page.pushOperators(pushGraphicsState(), ...circleOps(cx, cy, clipR), clip(), endPath());
       page.drawImage(photo, {x: left, y: topY - dh, width: dw, height: dh});
       page.pushOperators(popGraphicsState());
-    } else if (b.kind === "ring") {
-      page.drawCircle({x: X(b.cx), y: Y(b.cy), size: (b.r - b.width / 2) * PT, borderColor: color(GOLD), borderWidth: b.width * PT, borderOpacity: b.opacity}); // outer edge = b.r, as in the HTML border-box
     } else if (b.kind === "dot") {
       page.drawCircle({x: X(b.cx), y: Y(b.cy), size: b.r * PT, color: color(GOLD)});
     } else if (b.kind === "rule") {

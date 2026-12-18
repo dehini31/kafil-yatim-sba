@@ -98,7 +98,7 @@ for (const [label, viewport] of [["mobile", {width: 360, height: 740}], ["deskto
     }, null, {timeout: 10000});
     const backFrame = dialog.frameLocator("iframe");
     assert.deepEqual(await backFrame.locator(".t").allInnerTexts(), ["مسؤول الإعلام"], "back shows only the role title");
-    assert.ok(await backFrame.locator(".c img").count() >= 1, "back shows the logo");
+    assert.ok(await backFrame.locator(".pl img").count() === 1, "back shows the wide logo on its white plate");
     await dialog.locator("select[aria-label='الوجه المعروض في المعاينة']").selectOption("front");
     await backFrame.locator("#qr").waitFor();
     if (shots) await page.screenshot({path: path.join(shots, `admin-${label}.png`), fullPage: false});
@@ -128,6 +128,14 @@ test("public card at 320px, 360px and desktop", async () => {
     await page.goto(c.url);
     await page.getByText("بطاقة سارية").waitFor();
     assert.ok(await noHorizontalScroll(page), `no horizontal scroll at ${w}px`);
+    // the wide logo is the brand in the header and in the footer, loaded and inside the viewport
+    for (const place of ["header", "footer"]) {
+      const logo = page.locator(`${place} .brand img.wide`);
+      await logo.waitFor();
+      assert.ok(await logo.evaluate(img => img.complete && img.naturalWidth > 500), `${place} wide logo loaded`);
+      const box = await logo.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= w + 0.5, `${place} logo fits a ${w}px screen`);
+    }
     assert.ok(await page.locator(".portrait").isVisible());
     assert.equal(await page.locator("h1").innerText(), "فاطمة الزهراء بن عيسى (TEST)");
     // empty contacts are hidden: only the default address shows; the national block is present on every card

@@ -14,6 +14,7 @@ header{background:var(--white);border-bottom:1px solid var(--line)}
 .header-inner,.footer-inner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 24px;padding-block:14px}
 .brand{display:flex;gap:12px;align-items:center;min-width:0}
 .brand img{object-fit:contain;flex:none;width:54px;height:54px;border-radius:12px;background:white}
+.brand img.wide{width:auto;height:64px;max-width:100%;border-radius:0;background:none}
 .brand strong,.brand small{display:block;line-height:1.4}
 .brand small{color:var(--muted);font-size:.88rem}
 .national-link{display:inline-flex;align-items:center;min-height:44px;gap:8px;font-size:.9rem;color:var(--green)}
@@ -49,6 +50,7 @@ a.contact:hover,.button:hover{background:#eaf0e8;border-color:#8da297}
 .status:not(:empty){display:block;margin-top:10px;color:var(--muted)}
 footer{border-top:1px solid var(--line);background:var(--white);color:var(--muted);font-size:.9rem}
 footer .brand img{width:42px;height:42px}
+footer .brand img.wide{width:auto;height:46px}
 .home-hero .portrait{width:104px;height:104px}
 .home-hero .button{margin:20px auto 0;width:fit-content;background:var(--gold);border-color:var(--gold);color:#173f39}
 .home-hero .button:hover{background:#f6d59f}
@@ -62,7 +64,7 @@ footer .brand img{width:42px;height:42px}
 .generator-grid .caption{margin-bottom:10px}
 .share-url{margin-top:10px}
 @media(min-width:760px){.generator-grid{grid-template-columns:1fr 1fr}}
-@media(max-width:420px){header .brand img{width:44px;height:44px}.header-inner{gap:2px 14px}.identity{min-height:300px}.footer-inner{gap:8px}}
+@media(max-width:420px){header .brand img{width:44px;height:44px}header .brand img.wide{width:auto;height:52px}.header-inner{gap:2px 14px}.identity{min-height:300px}.footer-inner{gap:8px}}
 details.contact{display:block;padding:0}
 details.contact summary{display:flex;align-items:center;gap:10px;min-height:46px;padding:10px 12px;cursor:pointer;list-style:none}
 details.contact summary::-webkit-details-marker{display:none}

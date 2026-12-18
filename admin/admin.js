@@ -372,7 +372,7 @@ function printForm(config, settings, onchange) {
     return h("label", {}, box, label, h("span", {class: "tag"}, online ? "مطبوع · ظاهر أيضاً على الإنترنت" : "مطبوع فقط"));
   }));
   const root = h("div", {}, h("div", {class: "grid2"}, width.parentNode ? width : width, height,
-    h("label", {class: "field"}, "الاتجاه", orientation)), h("p", {class: "muted"}, "تحديد الحقل يطبعه على PDF دون أن يجعله عاماً. الحقول الظاهرة على الإنترنت تُضبط في الإعدادات."), list);
+    h("label", {class: "field"}, "الاتجاه", orientation)), h("p", {class: "muted"}, "تحديد الحقل يطبعه على PDF دون أن يجعله عاماً. الحقول الظاهرة على الإنترنت تُضبط في الإعدادات."), h("p", {class: "muted"}, "الشعار يحمل اسم الجمعية والولاية بالعربية والإنجليزية، فعند تفعيله لا يُكرَّر سطر «اسم الجمعية» و«المكتب الولائي»."), list);
   root.read = () => ({widthMm: Number(width.querySelector("input").value), heightMm: Number(height.querySelector("input").value), orientation: orientation.value,
     fields: Object.fromEntries(Object.entries(fieldBoxes).map(([k, b]) => [k, b.checked]))});
   return root;

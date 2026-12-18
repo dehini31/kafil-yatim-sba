@@ -40,6 +40,10 @@ function fonts() {
   }
   return fontCss;
 }
+let wideUri;
+function wide() {
+  return wideUri ||= "data:image/jpeg;base64," + fs.readFileSync(path.join(root, "assets/logo-wide.jpg")).toString("base64");
+}
 let logoUri;
 function logo() {
   return logoUri ||= "data:image/jpeg;base64," + fs.readFileSync(path.join(root, "assets/logo.jpg")).toString("base64");
@@ -61,15 +65,12 @@ function buildHtml(model) {
     if (b.kind === "text") {
       b.lines.forEach((line, i) => parts.push(
         `<div class="t" style="left:${n(b.cx - b.w / 2)}mm;top:${n(b.y + i * b.lh)}mm;width:${n(b.w)}mm;height:${n(b.lh)}mm;line-height:${n(b.lh)}mm;font-size:${n(b.size)}mm;font-weight:${b.bold ? 800 : 400};color:${b.color}">${esc(line)}</div>`));
-    } else if (b.kind === "logo") {
-      const side = b.d * (1 - 1.2 / 19), off = (b.d - side) / 2;
-      parts.push(`<div class="c" style="left:${n(b.x)}mm;top:${n(b.y)}mm;width:${n(b.d)}mm;height:${n(b.d)}mm;background:#fff"><img src="${logo()}" alt="" style="left:${n(off)}mm;top:${n(off)}mm;width:${n(side)}mm;height:${n(side)}mm"></div>`);
+    } else if (b.kind === "banner") {
+      parts.push(`<div class="pl" style="left:${n(b.x)}mm;top:${n(b.y)}mm;width:${n(b.w)}mm;height:${n(b.h)}mm;border-radius:${n(b.r)}mm"><img src="${wide()}" alt="" style="left:${n(b.img.x - b.x)}mm;top:${n(b.img.y - b.y)}mm;width:${n(b.img.w)}mm;height:${n(b.img.h)}mm"></div>`);
     } else if (b.kind === "photo") {
       const bw = b.d * 0.7 / 24, clip = b.d * 22.6 / 24, box = b.d * 21.4 / 24;
       parts.push(`<div class="c" style="left:${n(b.x)}mm;top:${n(b.y)}mm;width:${n(b.d)}mm;height:${n(b.d)}mm;background:#21483f;border:${n(bw)}mm solid ${GOLD}"></div>`
         + `<div class="c" style="left:${n(b.x + (b.d - clip) / 2)}mm;top:${n(b.y + (b.d - clip) / 2)}mm;width:${n(clip)}mm;height:${n(clip)}mm"><img class="ph" src="${photoSrc}" alt="" style="left:${n((clip - box) / 2)}mm;top:${n((clip - box) / 2)}mm;width:${n(box)}mm;height:${n(box)}mm"></div>`);
-    } else if (b.kind === "ring") {
-      parts.push(`<div class="r" style="left:${n(b.cx - b.r)}mm;top:${n(b.cy - b.r)}mm;width:${n(b.r * 2)}mm;height:${n(b.r * 2)}mm;border:${n(b.width)}mm solid rgba(233,189,118,${b.opacity})"></div>`);
     } else if (b.kind === "dot") {
       parts.push(`<div class="r" style="left:${n(b.cx - b.r)}mm;top:${n(b.cy - b.r)}mm;width:${n(b.r * 2)}mm;height:${n(b.r * 2)}mm;background:${GOLD}"></div>`);
     } else if (b.kind === "rule") {
@@ -90,6 +91,8 @@ body{font-family:Tajawal,Arial,sans-serif;overflow:hidden}
 .t{position:absolute;text-align:center;white-space:nowrap;direction:rtl}
 .c{position:absolute;border-radius:50%;overflow:hidden}
 .r{position:absolute;border-radius:50%}
+.pl{position:absolute;background:#fff;overflow:hidden}
+.pl img{position:absolute;object-fit:contain}
 .c img{position:absolute;object-fit:contain}
 .c img.ph{object-fit:cover;object-position:50% 25%}
 </style></head><body><div class="card" id="card"><div class="frame"></div>${parts.join("")}</div></body></html>`;

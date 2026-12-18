@@ -128,44 +128,56 @@ test("planSheet geometry: slots, gutters, margins and crop marks", () => {
   assert.ok(bm.length === 8 && bm.every(m => Math.min(m.x1, m.x2) >= back.x - sheets.MARKS.offsetMm - single.markLength - 1e-6 && Math.max(m.x1, m.x2) <= back.x + single.card.w + sheets.MARKS.offsetMm + single.markLength + 1e-6));
 });
 
-test("back side model: only the logo and the role title (plus decoration), no QR", () => {
+test("back side model: only the wide logo and the role title (plus ornament), no QR", () => {
   const config = print.normalizeConfig(null, {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {logo: true, role: true}});
   const model = print.makeModel({member: {fullName: "اسم", role: "مسؤول الإعلام", expiresAt: "2099-01-01", memberNumber: "7"}, config, publicUrl: "https://dehini.com/kafil/members/abc12345/", side: "back"});
   const kinds = new Set(model.boxes.map(b => b.kind));
-  assert.deepEqual([...kinds].filter(k => !["logo", "text", "ring", "dot", "rule"].includes(k)), [], "nothing but logo, role and decoration");
-  assert.ok(kinds.has("logo") && kinds.has("text") && !kinds.has("qr") && !kinds.has("photo"));
+  assert.deepEqual([...kinds].filter(k => !["banner", "text", "dot", "rule"].includes(k)), [], "nothing but logo, role and ornament");
+  assert.ok(kinds.has("banner") && kinds.has("text") && !kinds.has("qr") && !kinds.has("photo"));
   assert.ok(model.layout.fits);
   const texts = model.boxes.filter(b => b.kind === "text");
   assert.equal(texts.length, 1);
   assert.equal(texts[0].lines.join(" "), "مسؤول الإعلام");
   assert.ok(texts[0].size > 8, "role title is large");
-  // every drawn element stays inside the gold frame
-  const f = model.frame;
-  for (const b of model.boxes.filter(x => x.kind === "ring")) assert.ok(b.cx - b.r >= f.x && b.cx + b.r <= f.x + f.w && b.cy - b.r >= f.y && b.cy + b.r <= f.y + f.h, "ring inside frame");
   // a very long title wraps and still fits
   const long = print.makeModel({member: {role: "أمين المال المكلف بالشؤون الاجتماعية والتنسيق مع المكاتب البلدية"}, config, publicUrl: "https://x.test/", side: "back"});
   assert.ok(long.layout.fits && long.boxes.find(b => b.kind === "text").lines.length >= 2);
 });
 
-test("back side: opt-in fields like the front, and every ring stays inside the frame at any size", () => {
-  const bare = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {}};
-  const empty = print.makeModel({member: {role: "مسؤول"}, config: bare, publicUrl: "https://x.test/", side: "back"});
-  assert.equal(empty.boxes.some(b => b.kind === "logo" || b.kind === "text"), false, "missing fields are off, as on the front");
-  for (const [w, h, o] of [[100, 145, "portrait"], [60, 60, "portrait"], [50, 70, "portrait"], [145, 100, "landscape"], [80, 50, "landscape"], [300, 300, "portrait"]]) {
-    const cfg = print.normalizeConfig({widthMm: w, heightMm: h, orientation: o, fields: {logo: true, role: true}}, bare);
-    const model = print.makeModel({member: {role: "مسؤول الإعلام"}, config: cfg, publicUrl: "https://x.test/", side: "back"});
-    const f = model.frame;
-    for (const r of model.boxes.filter(b => b.kind === "ring")) {
-      assert.ok(r.cx - r.r >= f.x && r.cx + r.r <= f.x + f.w && r.cy - r.r >= f.y && r.cy + r.r <= f.y + f.h, `ring inside frame at ${w}x${h} ${o}`);
+test("the banner constant matches assets/logo-wide.jpg, and the logo replaces the name lines on the front", async () => {
+  const meta = await sharp(path.join(__dirname, "../assets/logo-wide.jpg")).metadata();
+  const {BANNER} = require("../server/card");
+  assert.ok(Math.abs(meta.width / meta.height - BANNER.aspect) < 0.002, `aspect ${meta.width}/${meta.height} vs ${BANNER.aspect}`);
+  const base = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {}};
+  const member = {fullName: "عضو", role: "عضو", expiresAt: "2099-01-01"};
+  const lines = model => model.boxes.filter(b => b.kind === "text").flatMap(b => b.lines).join(" | ");
+  const withLogo = print.makeModel({member, config: print.normalizeConfig({fields: {logo: true, association: true, office: true, qr: true, role: true}}, base), publicUrl: "https://x.test/"});
+  assert.ok(withLogo.boxes.some(b => b.kind === "banner"));
+  assert.ok(!lines(withLogo).includes("الجمعية الخيرية") && !lines(withLogo).includes("المكتب الولائي"), "names come from the logo, not repeated as text");
+  const noLogo = print.makeModel({member, config: print.normalizeConfig({fields: {logo: false, association: true, office: true, qr: true, role: true}}, base), publicUrl: "https://x.test/"});
+  assert.ok(!noLogo.boxes.some(b => b.kind === "banner"));
+  assert.ok(lines(noLogo).includes("الجمعية الخيرية كافل اليتيم الوطنية") && lines(noLogo).includes("المكتب الولائي"), "without the logo the name lines come back");
+  // the plate always fits inside the card, at any size, on both sides
+  for (const [w, h, o] of [[100, 145, "portrait"], [60, 60, "portrait"], [145, 100, "landscape"], [300, 300, "portrait"], [50, 70, "portrait"]]) {
+    for (const side of ["front", "back"]) {
+      const m = print.makeModel({member, config: print.normalizeConfig({widthMm: w, heightMm: h, orientation: o, fields: {logo: true, role: true, qr: true}}, base), publicUrl: "https://x.test/", side});
+      const f = m.frame;
+      for (const b of m.boxes.filter(x => x.kind === "banner")) assert.ok(b.x >= f.x && b.x + b.w <= f.x + f.w && b.y >= f.y && b.y + b.h <= f.y + f.h, `banner inside frame ${w}x${h} ${o} ${side}`);
     }
   }
+});
+
+test("back side: opt-in fields like the front", () => {
+  const bare = {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {}};
+  const empty = print.makeModel({member: {role: "مسؤول"}, config: bare, publicUrl: "https://x.test/", side: "back"});
+  assert.equal(empty.boxes.some(b => b.kind === "banner" || b.kind === "text"), false, "missing fields are off, as on the front");
 });
 
 test("back side honours the role field", () => {
   const config = print.normalizeConfig({fields: {role: false}}, {widthMm: 100, heightMm: 145, orientation: "portrait", fields: {logo: true, role: true}});
   const model = print.makeModel({member: {role: "مسؤول الإعلام"}, config, publicUrl: "https://x.test/", side: "back"});
   assert.equal(model.boxes.filter(b => b.kind === "text").length, 0, "role hidden when its field is off");
-  assert.ok(model.boxes.some(b => b.kind === "logo") && model.layout.fits);
+  assert.ok(model.boxes.some(b => b.kind === "banner") && model.layout.fits);
 });
 
 test("single: one card top-left with crop marks, QR scans", async () => {
@@ -246,14 +258,13 @@ test("a5-2up both sides: A5 landscape, fronts then mirrored backs", async () => 
   assert.equal(backs[1].model.boxes.find(b => b.kind === "text").lines.join(" "), "أمين المال");
   assert.equal(backs[1].x, s0.x, "B's back on the left");
   assert.equal(decodeAt(back, {x: s0.x, y: s0.y, w: 100, h: 145}), null, "no QR on the back");
-  // the logo is drawn: its white disc is white inside, green card colour just outside the disc
+  // the white plate is drawn behind the logo: white just inside its top edge, card green just above it
   const white = ([r, g, b]) => r > 235 && g > 235 && b > 235;
   for (const c of backs) {
-    const logo = c.model.boxes.find(b => b.kind === "logo");
-    // diagonal offsets: f = 0.3 -> 0.42 d from the centre (inside the 0.5 d disc), f = 0.49 -> 0.69 d (outside it)
-    const at = f => px(back, Math.round((c.x + logo.x + logo.d / 2 + f * logo.d) * PXMM), Math.round((c.y + logo.y + logo.d / 2 + f * logo.d) * PXMM));
-    assert.ok(white(at(-0.3)), "inside the disc (near its edge) is white");
-    assert.ok(!white(at(-0.49)), "outside the disc is not white");
+    const plate = c.model.boxes.find(b => b.kind === "banner");
+    const at = (dx, dy) => px(back, Math.round((c.x + plate.x + dx) * PXMM), Math.round((c.y + plate.y + dy) * PXMM));
+    assert.ok(white(at(plate.w / 2, 0.6)), "inside the plate, near its top edge, is white");
+    assert.ok(!white(at(plate.w / 2, -1.5)), "just above the plate is the card colour");
   }
   // back-only and the stored default stay available
   const only = Buffer.from(await (await get(`/api/members/${A.id}/sheet.pdf?layout=a5-2up&side=back&copies=2`)).arrayBuffer());
