@@ -94,7 +94,7 @@ function createApp(options = {}) {
     // POST (CSRF-guarded): {layout, side, memberIds, copies?, config?} -> the PDF itself, nothing is stored server-side.
     if (route === "/print-sheet" && method === "POST") {
       const {pdf, info} = await service.sheetPdf(await body(req), actor);
-      return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="sheet-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages)});
+      return send(res, 200, pdf, {"content-type": "application/pdf", "content-disposition": `attachment; filename="sheet-${info.layout}-${info.side}.pdf"`, "x-sheet-pages": String(info.pages), "x-sheet-unified": info.unified ? "1" : "0"});
     }
     // Read-only public page view counts (never QR scans). Only measurable when this server serves the public pages.
     if (route === "/visits" && method === "GET") {

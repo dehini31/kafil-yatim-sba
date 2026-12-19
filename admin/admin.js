@@ -83,12 +83,14 @@ async function downloadPdf(url, data, filename) {
     if (response.status === 401) { state.me = null; render(); }
     throw new Error(body.error || "خطأ " + response.status);
   }
+  const unified = response.headers.get("x-sheet-unified") === "1"; // mixed card sizes were printed at the default size
   const href = URL.createObjectURL(await response.blob());
   const link = h("a", {href, download: filename, hidden: true});
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(href), 60000);
+  return {unified};
 }
 function notify(container, kind, message) {
   container.replaceChildren(h("div", {class: "notice " + kind, role: kind === "err" ? "alert" : "status"}, message));
@@ -199,8 +201,9 @@ function renderCards() {
     notify(msg, "warn", "جارٍ تجهيز ورقة الطباعة…");
     const side = state.sheetSide;
     try {
-      await downloadPdf("/print-sheet", {layout: state.sheetLayout, memberIds: ids, side, copies: 1}, side === "front" ? `cards-${state.sheetLayout}.pdf` : `cards-${state.sheetLayout}-${side}.pdf`);
-      notify(msg, "ok", `تم تنزيل ورقة الطباعة (${ids.length} بطاقة). اطبع بمقياس 100% دون ملاءمة للصفحة.`);
+      const {unified} = await downloadPdf("/print-sheet", {layout: state.sheetLayout, memberIds: ids, side, copies: 1}, side === "front" ? `cards-${state.sheetLayout}.pdf` : `cards-${state.sheetLayout}-${side}.pdf`);
+      notify(msg, unified ? "warn" : "ok", `تم تنزيل ورقة الطباعة (${ids.length} بطاقة). اطبع بمقياس 100% دون ملاءمة للصفحة.`
+        + (unified ? " تنبيه : لبعض البطاقات مقاس طباعة خاص، فطُبعت كلها بالمقاس الافتراضي. لإلغاء المقاس الخاص افتح تفاصيل البطاقة واضغط «استخدام الإعدادات الافتراضية»." : ""));
     } catch (error) { notify(msg, "err", error.message); }
     event.target.disabled = false;
   }}, "تنزيل ورقة الطباعة للمحدد");
